@@ -110,8 +110,9 @@ async function connectAngelCredentials(payload,silent=false){
   const result=await response.json();
   if(!response.ok){const detail=result.detail;let message;if(Array.isArray(detail)){message=detail.map(item=>{const where=Array.isArray(item.loc)?item.loc.filter(x=>x!=='body').join('.'):'input';return where+': '+(item.msg||JSON.stringify(item))}).join(' | ')}else if(detail&&typeof detail==='object'){message=detail.message||detail.msg||JSON.stringify(detail)}else{message=detail||result.message||'Connection setup failed'}throw new Error(message)}
   angelCredentialsCache=payload;
-  try{await saveAngelCredentialsLocally(payload)}catch(storageError){note.textContent='Connected, but this browser could not save encrypted credentials. Keep this page open.'}
-  if(!silent)note.textContent='Connected. Encrypted credentials saved in this browser for future restarts.';
+  let vaultSaved=true;
+  try{await saveAngelCredentialsLocally(payload)}catch(storageError){vaultSaved=false}
+  if(!silent)note.textContent=vaultSaved?'Connected. Encrypted credentials saved in this browser for future restarts.':'Connected, but browser encryption storage failed. Credentials will not auto-restore after a restart.';
   setTimeout(refresh,1500);setTimeout(refreshAngelSettings,2000);return true;
  }catch(error){if(!silent)note.textContent='Could not connect: '+error.message;else note.textContent='Automatic reconnect failed: '+error.message;return false}
  finally{if(!silent)button.disabled=false}
