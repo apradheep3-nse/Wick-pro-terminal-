@@ -46,4 +46,4 @@ class AngelOneFeed:
             ws.on_open,ws.on_data,ws.on_error,ws.on_close=opened,received,failed,closed
             ws.connect()
         except Exception as exc:
-            self.state.update(connected=False,last_error=f"{type(exc).__name__}: {exc}")
+            self.state.update(socket_open=False,connected=False,last_error=f"{type(exc).__name__}: {exc}")
