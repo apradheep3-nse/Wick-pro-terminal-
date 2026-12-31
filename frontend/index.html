@@ -44,6 +44,9 @@
 function istChartTime(time){const seconds=typeof time==='number'?time:Date.UTC(time.year,time.month-1,time.day)/1000;return new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(seconds*1000))}
 const chart=LightweightCharts.createChart(document.getElementById('chart'),{layout:{background:{type:'solid',color:'#101925'},textColor:'#9fb0c4'},grid:{vertLines:{color:'#1d2a3a'},horzLines:{color:'#1d2a3a'}},rightPriceScale:{borderColor:'#304158'},timeScale:{borderColor:'#304158',timeVisible:true,secondsVisible:false,tickMarkFormatter:istChartTime},localization:{locale:'en-IN',timeFormatter:istChartTime},crosshair:{mode:0}});
 const series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#27c58b',downColor:'#f16d73',borderUpColor:'#27c58b',borderDownColor:'#f16d73',wickUpColor:'#27c58b',wickDownColor:'#f16d73'});
+const zoneHighSeries=chart.addSeries(LightweightCharts.LineSeries,{color:'#e3bd55',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'WICK HIGH'});
+const zoneLowSeries=chart.addSeries(LightweightCharts.LineSeries,{color:'#e3bd55',lineWidth:2,priceLineVisible:false,lastValueVisible:true,title:'WICK LOW'});
+const zoneMidSeries=chart.addSeries(LightweightCharts.LineSeries,{color:'#91a2b8',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,priceLineVisible:false,lastValueVisible:false,title:'WICK MID'});
 new ResizeObserver(()=>chart.applyOptions({width:document.getElementById('chart').clientWidth})).observe(document.getElementById('chart'));
 let socket,chartInitialized=false;
 let niftyToken=null,futuresToken=null,sensexToken=null,currentBar=null,stockSymbols={};
@@ -66,6 +69,7 @@ function applyChartRows(rows){
  series.setData(ordered.map(({time,open,high,low,close})=>({time,open,high,low,close})));
  currentBar=ordered[ordered.length-1];
  if(!chartInitialized){chart.timeScale().fitContent();chartInitialized=true}
+ scheduleTodayZoneCalculation();
 }
 
 function updateNiftyChart(q){
@@ -80,6 +84,7 @@ function updateNiftyChart(q){
  chartBarsByTime.set(minute,bar);
  currentBar=bar;
  series.update({time:bar.time,open:bar.open,high:bar.high,low:bar.low,close:bar.close});
+ scheduleTodayZoneCalculation();
 }
 async function refresh(){
  try{
@@ -173,26 +178,62 @@ function updateQuote(q){
 }
 function connect(){const proto=location.protocol==='https:'?'wss':'ws';const socket=new WebSocket(proto+'://'+location.host+'/ws/market');socket.onmessage=e=>{const p=JSON.parse(e.data);if(p.type==='tick'&&p.data)updateQuote(p.data)};socket.onclose=()=>setTimeout(connect,4000)}
 
-async function calculateZone(){
- const button=document.getElementById('calculateZone'),note=document.getElementById('zoneNote');
+let zoneCalculationBusy=false,zoneCalculationKey='',zoneLastResult=null;
+function istDateKey(seconds){
+ const d=new Date(Number(seconds)*1000+19800000);
+ return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0');
+}
+function drawTodayZone(result){
+ zoneLastResult=result;
+ if(!result||!result.formed||!result.formation_time){
+  zoneHighSeries.setData([]);zoneLowSeries.setData([]);zoneMidSeries.setData([]);
+  document.getElementById('zoneState').textContent='NOT FORMED';
+  document.getElementById('zoneFormation').textContent='—';
+  document.getElementById('zoneRange').textContent='—';
+  return;
+ }
+ const formedAt=Math.floor(Date.parse(result.formation_time)/1000);
+ const dateKey=istDateKey(formedAt),parts=dateKey.split('-').map(Number);
+ const eod=Math.floor(Date.UTC(parts[0],parts[1]-1,parts[2],10,0,0)/1000);
+ const line=(value)=>[{time:formedAt,value:Number(value)},{time:eod,value:Number(value)}];
+ zoneHighSeries.setData(line(result.high));
+ zoneLowSeries.setData(line(result.low));
+ zoneMidSeries.setData(line(result.mid));
+ document.getElementById('zoneState').textContent='FORMED · TODAY';
+ document.getElementById('zoneFormation').textContent=new Date(formedAt*1000).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false})+' IST';
+ document.getElementById('zoneRange').textContent=result.high.toFixed(2)+' / '+result.low.toFixed(2);
+}
+async function calculateZone(force=false){
+ const note=document.getElementById('zoneNote');
  const threshold=Number(document.getElementById('zoneThreshold').value),timeframe=Number(document.getElementById('zoneTimeframe').value);
  if(!Number.isFinite(threshold)||threshold<=0){note.textContent='Enter a threshold greater than zero.';return}
- if(!niftyToken){note.textContent='NIFTY instrument token is not available until the instrument master loads.';return}
- button.disabled=true;note.textContent='Calculating from available raw 1-minute candles…';
+ if(!niftyToken){note.textContent='Waiting for the NIFTY instrument token.';return}
+ const all=[...chartBarsByTime.values()].sort((a,b)=>a.time-b.time);
+ if(!all.length){note.textContent='Waiting for today's NIFTY candles.';return}
+ const today=istDateKey(all[all.length-1].time);
+ const rows=all.filter(c=>istDateKey(c.time)===today);
+ if(!rows.length){note.textContent='No verified NIFTY candles for today.';return}
+ const key=[today,rows.length,rows[rows.length-1].time,threshold,timeframe].join('|');
+ if(zoneCalculationBusy||(!force&&key===zoneCalculationKey))return;
+ zoneCalculationBusy=true;zoneCalculationKey=key;
+ if(force)note.textContent='Calculating today’s zone from verified candles…';
  try{
-  const data=await fetch('/api/v1/market/candles?token='+encodeURIComponent(niftyToken)).then(r=>r.json());
-  if(!data.candles||!data.candles.length){note.textContent='No raw 1-minute candles are available yet. Connect the feed first.';return}
-  const candles=data.candles.map(c=>({timestamp:new Date(Number(c.time)*1000).toISOString(),open:c.open,high:c.high,low:c.low,close:c.close}));
+  const candles=rows.map(c=>({timestamp:new Date(c.time*1000).toISOString(),open:c.open,high:c.high,low:c.low,close:c.close}));
   const response=await fetch('/api/v1/calculate/zone/timeframe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({candles,threshold,timeframe_minutes:timeframe})});
   const result=await response.json();if(!response.ok)throw new Error(result.detail||'Zone calculation failed');
-  document.getElementById('zoneState').textContent=result.formed?'FORMED':'NOT FORMED';
-  document.getElementById('zoneFormation').textContent=result.formation_time?new Date(result.formation_time).toLocaleString():'—';
-  document.getElementById('zoneRange').textContent=result.formed?result.high.toFixed(2)+' / '+result.low.toFixed(2):'—';
-  note.textContent='Threshold '+threshold+' · '+timeframe+'m · '+result.timeframe_candles_used+' completed bars from '+result.raw_candles_received+' raw 1m candles. Backtest execution remains 1m.';
- }catch(error){note.textContent='Calculation error: '+error.message}
- finally{button.disabled=false}
+  drawTodayZone(result);
+  note.textContent=(result.formed?'Today’s zone drawn from formation candle to 15:30 IST. ':'Threshold not reached today. ')+threshold+' wick points · '+timeframe+'m · '+result.timeframe_candles_used+' completed bars from '+result.raw_candles_received+' verified 1m candles.';
+ }catch(error){
+  zoneCalculationKey='';
+  note.textContent='Zone calculation error: '+error.message;
+ }finally{zoneCalculationBusy=false}
 }
-document.getElementById('calculateZone').addEventListener('click',calculateZone);
+function scheduleTodayZoneCalculation(){calculateZone(false)}
+document.getElementById('calculateZone').addEventListener('click',()=>calculateZone(true));
+document.getElementById('zoneThreshold').addEventListener('change',()=>{zoneCalculationKey='';calculateZone(true)});
+document.getElementById('zoneTimeframe').addEventListener('change',()=>{zoneCalculationKey='';calculateZone(true)});
+
+
 
 const ANGEL_VAULT_DB='wickdesk-local-vault',ANGEL_VAULT_STORE='keys',ANGEL_VAULT_RECORD='angel-one-key',ANGEL_VAULT_DATA='wickdesk.angel.credentials.v1';
 let angelCredentialsCache=null,angelReconnectBusy=false;
