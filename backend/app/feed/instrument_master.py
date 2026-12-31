@@ -38,14 +38,17 @@ def resolve_instruments():
         itype=str(row.get("instrumenttype","")).upper()
         if not sym or not token: continue
         if seg=="NSE":
-            upper=sym.upper()
+            upper=sym.upper().replace(" ","")
             if upper.endswith("-EQ"):
                 cash[upper[:-3]]={"token":token,"symbol":sym,"exchangeType":1,"exchange":"NSE"}
-            if "NIFTY 50" in name or upper in {"NIFTY 50","NIFTY50"}:
+            # Angel One's official NIFTY 50 spot instrument. Avoid broad
+            # substring matches that can select NIFTY Next 50 or another index.
+            if token=="99926000" and name=="NIFTY":
                 nifty={"token":token,"symbol":sym,"exchangeType":1,"exchange":"NSE"}
-        elif seg=="BSE" and ("SENSEX" in name or sym.upper() in {"SENSEX","SENSEX-INDEX"}):
+        elif seg=="BSE" and token=="99919000" and name=="SENSEX":
+            # Exact BSE SENSEX spot index, not SENSEX 50 or BFO contracts.
             sensex={"token":token,"symbol":sym,"exchangeType":3,"exchange":"BSE"}
-        elif seg=="NFO" and itype in {"FUTIDX","FUT"} and sym.upper().startswith("NIFTY") and sym.upper().endswith("FUT"):
+        elif seg=="NFO" and itype=="FUTIDX" and name=="NIFTY" and sym.upper().startswith("NIFTY") and sym.upper().endswith("FUT"):
             raw=str(row.get("expiry","")).strip()
             try: exp=datetime.strptime(raw,"%d%b%Y").date()
             except ValueError:
@@ -54,10 +57,18 @@ def resolve_instruments():
             if exp>=date.today():
                 futures.append((exp,{"token":token,"symbol":sym,"exchangeType":2,"exchange":"NFO","expiry":exp.isoformat()}))
     if not nifty:
-        for row in rows:
-            if str(row.get("exch_seg","")).upper()=="NSE" and str(row.get("symbol","")).strip().upper()=="NIFTY 50":
-                nifty={"token":str(row["token"]),"symbol":str(row["symbol"]),"exchangeType":1,"exchange":"NSE"}
-                break
+        # Explicit documented fallback; never substitute a similarly named index.
+        match=next((row for row in rows if str(row.get("exch_seg","")).upper()=="NSE"
+                    and str(row.get("token","")).strip()=="99926000"),None)
+        if match:
+            nifty={"token":"99926000","symbol":str(match.get("symbol","Nifty 50")),
+                   "exchangeType":1,"exchange":"NSE"}
+    if not sensex:
+        match=next((row for row in rows if str(row.get("exch_seg","")).upper()=="BSE"
+                    and str(row.get("token","")).strip()=="99919000"),None)
+        if match:
+            sensex={"token":"99919000","symbol":str(match.get("symbol","SENSEX")),
+                    "exchangeType":3,"exchange":"BSE"}
     if not nifty: raise RuntimeError("NIFTY 50 index token not found in the latest scrip master")
     if not sensex: raise RuntimeError("SENSEX token not found in the latest scrip master")
     if not futures: raise RuntimeError("No unexpired NIFTY index future found in the latest scrip master")
