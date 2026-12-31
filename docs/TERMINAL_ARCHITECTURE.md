@@ -40,8 +40,8 @@ The Termux backend was split into `nifty_zone.py`, `stock_conversion.py`, `stock
 6. **Futures confirmation:** spot/futures basis, aligned price action, futures zone and contract/roll metadata.
 7. **Options intelligence:** CE/PE chain, expiry, strike, bid/ask, LTP, volume, OI, IV, delta and quote freshness; show data coverage and stale/missing values.
 8. **Volatility regime:** India VIX, realized volatility and rolling standard deviation with explicit lookback/window; no unlabelled derived value.
-9. **Pivot and S/R:** source-defined 57-point offset and target-candle pivot calculation, with formula and anchor timestamp visible.
-10. **Signal matrix:** long/short/neutral/no-trade evidence with each condition, timestamp and reason; do not compress independent confirmations into an unexplained score.
+9. **Pivot and S/R:** target-candle pivot context (including the previously discussed open-to-zone-start high/low/close-mid idea, pending exact source verification) and source-defined 57-point offset; show formula and anchor timestamp. Never invent a pivot formula.
+10. **Signal matrix:** long/short/neutral/no-trade evidence with each condition, timestamp and reason; verify any three consecutive closes below Zone Low PUT confirmation as a separately versioned candidate rule, not an assumed Pine rule. Do not compress independent confirmations into an unexplained score.
 11. **Backtest and walk-forward lab:** exact strategy version, parameters, trade ledger, costs, fold metrics, holdout and run manifest.
 12. **Live observation:** live state, last tick, stale-feed warning, data-gap events and manual alerts. No automated execution.
 13. **Research / AI Factory:** hypotheses, experiment register, agent outputs, reviewer disagreements and verified artifacts.
