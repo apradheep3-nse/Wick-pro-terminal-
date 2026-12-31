@@ -97,6 +97,9 @@ class AngelOneFeed:
                 to_dt=datetime.combine(last,to_clock,tzinfo=ist)
                 last_error=None
                 attempt=0
+                self.state.update(history_current_symbol=item.get("symbol","unknown"),
+                    history_current_from=first.isoformat(),history_current_to=last.isoformat(),
+                    history_retry_count=0,history_last_error=None,history_retry_seconds=0)
                 while True:
                     # Access-rate denials receive an adaptive cooldown and retry
                     # the exact same date window. Upserts make safe retries idempotent.
@@ -134,15 +137,29 @@ class AngelOneFeed:
                             if candle["high"]<max(candle["open"],candle["close"],candle["low"]) or candle["low"]>min(candle["open"],candle["close"]): continue
                             self.on_candle(str(item["token"]),candle); total+=1
                         last_error=None; done_requests+=1
-                        self.state.update(history_state="backfilling")
+                        self.state.update(history_state="backfilling",history_retry_count=attempt,
+                            history_last_error=None,history_retry_seconds=0)
                         break
                     except Exception as exc:
                         last_error=f"{type(exc).__name__}: {str(exc)[:220]}"
                         lowered=last_error.lower()
                         if "exceeding access rate" in lowered or "access rate" in lowered or "too many requests" in lowered:
                             attempt+=1
+                            if attempt>=3:
+                                last_error=f"Angel One historical endpoint rate-limited this request after {attempt} attempts: {last_error}"
+                                errors.append({"symbol":item.get("symbol","unknown"),"token":str(item.get("token","")),
+                                    "from":first.isoformat(),"to":last.isoformat(),"error":last_error})
+                                self.state.update(history_state="blocked",history_current_symbol=item.get("symbol","unknown"),
+                                    history_current_from=first.isoformat(),history_current_to=last.isoformat(),
+                                    history_retry_count=attempt,history_last_error=last_error,history_retry_seconds=0,
+                                    history_symbols=done_symbols,history_candles=total,
+                                    history_requests_completed=done_requests,history_errors=errors,
+                                    history_blocked_reason="Angel One Historical Data REST endpoint is rejecting requests for access rate. Live WebSocket may remain healthy.")
+                                return
+                            self.state.update(history_state="rate_limited",history_retry_count=attempt,
+                                history_last_error=last_error,history_retry_seconds=min(60*(2**(attempt-1)),900))
                             continue
-                        if attempt>=3: break
+                        if attempt>=2: break
                         attempt+=1
                 if last_error:
                     failed=True
