@@ -139,10 +139,12 @@ class AngelOneFeed:
         durable = bool(getattr(self.on_candle, "persistent", False))
         start_date = end_date - timedelta(days=182) if durable else end_date
         windows = _build_history_windows(start_date, end_date)
+        # Cash constituents are the primary deliverable: request all 50 first.
+        # Index/futures/other symbols must not consume the first slots in a partial run.
         items = [
             item for item in [
-                self.instruments["nifty"],
                 *self.instruments["stocks"].values(),
+                self.instruments["nifty"],
                 self.instruments["futures"],
                 self.instruments["sensex"],
             ] if item and item.get("token")
@@ -212,7 +214,11 @@ class AngelOneFeed:
                             code = response.get("errorcode", "")
                             raise RuntimeError(f"{code} {message}".strip())
 
-                        for row in response.get("data") or []:
+                        rows = response.get("data")
+                        if not isinstance(rows, list):
+                            raise RuntimeError("Historical API returned no candle list")
+                        accepted_rows = 0
+                        for row in rows:
                             if not isinstance(row, (list, tuple)) or len(row) < 5:
                                 continue
                             stamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
@@ -234,7 +240,12 @@ class AngelOneFeed:
                                 continue
                             self.on_candle(token, candle)
                             total += 1
+                            accepted_rows += 1
 
+                        # A 200/status=true response with no usable candles is NOT
+                        # proof that today's symbol history was retrieved.
+                        if is_today and accepted_rows == 0:
+                            raise RuntimeError("Historical API returned zero valid 1-minute candles for today's session")
                         success = True
                         done_requests += 1
                         last_error = None
@@ -250,8 +261,10 @@ class AngelOneFeed:
                         )
                         attempt += 1
                         if rate_limited:
-                            if attempt >= 3:
-                                errors.append({
+                            # Do not repeat a request after an explicit access-rate
+                            # denial. Repeating it cannot repair the response and
+                            # risks extending the provider-side block.
+                            errors.append({
                                     "symbol": symbol, "token": token,
                                     "from": first.isoformat(), "to": last.isoformat(),
                                     "error": last_error,
@@ -268,17 +281,8 @@ class AngelOneFeed:
                                     history_requests_completed=done_requests,
                                     history_errors=errors,
                                     history_blocked_reason="Historical endpoint rejected the request after three controlled attempts; backfill stopped to protect the account request budget.",
-                                )
-                                return
-                            backoff = float(2 ** attempt)
-                            _penalize_history_stream(backoff)
-                            self.state.update(
-                                history_state="rate_limited",
-                                history_retry_count=attempt,
-                                history_last_error=last_error,
-                                history_retry_seconds=backoff,
                             )
-                            continue
+                            return
                         if attempt >= 2:
                             break
 
