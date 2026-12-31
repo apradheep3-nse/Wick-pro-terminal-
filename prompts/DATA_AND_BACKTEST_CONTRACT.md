@@ -29,8 +29,11 @@ Retain underlying, expiry, strike, CE/PE, timestamp, OHLC or bid/ask/last as sup
 ## Execution and leakage
 Chronological splits only; no random shuffle. Features must be known at decision time. Never use completed candle high/low/close before close. Entry must be executable after signal; model spread and slippage. If SL and TP both touch in one bar and finer data cannot resolve order, use pessimistic ordering. Include brokerage, taxes/fees, spread and slippage. Account for expiry, rollover and illiquidity. Report NIFTY points separately from option rupee P&L. Keep final holdout untouched; report gross and net results.
 
-## Locked baseline
-Lower wick 91.6; gap activation 0; session 09:15–15:30 IST; SL 15; TP 30; EOD 15:25; S/R offset 57; strike interval 50.
+## Profile-specific baseline configuration
+- Wick Desk: lower-wick threshold default 51; user-configurable per run.
+- 91.6: separate testable threshold, not a global or locked application setting.
+- Original Pine compatibility profile: use the threshold and all other values verified from its source; do not assume it is identical to Wick Desk.
+- Keep gap activation, session, SL/TP, EOD, S/R offset and strike interval source-controlled and profile-specific. Never merge profiles.
 
 ## Expected artifacts
 data_inventory.csv; data_quality_report.md; normalized_candle_manifest.json; baseline_config.json; formula_parity_report.md; experiment_register.csv; trade_log.csv; metrics.json; run_manifest.json with code/data/config hashes and seeds; final_research_report.md. If unavailable, record exact reason. Never fabricate a success artifact.
