@@ -208,7 +208,7 @@ async function calculateZone(force=false){
  if(!Number.isFinite(threshold)||threshold<=0){note.textContent='Enter a threshold greater than zero.';return}
  if(!niftyToken){note.textContent='Waiting for the NIFTY instrument token.';return}
  const all=[...chartBarsByTime.values()].sort((a,b)=>a.time-b.time);
- if(!all.length){note.textContent='Waiting for today's NIFTY candles.';return}
+ if(!all.length){note.textContent='Waiting for today’s NIFTY candles.';return}
  const today=istDateKey(all[all.length-1].time);
  const rows=all.filter(c=>istDateKey(c.time)===today);
  if(!rows.length){note.textContent='No verified NIFTY candles for today.';return}
