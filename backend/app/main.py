@@ -1,0 +1,124 @@
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
+import asyncio, os, time
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from app.engines.strategy import Candle, build_zone, direction_state
+from app.engines.breadth import breadth_snapshot
+from app.feed.angel_one import AngelOneFeed
+
+ROOT = Path(__file__).resolve().parents[2]
+app = FastAPI(title="Wick Desk Quant Terminal", version="1.0.0")
+app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
+clients, ticks, latest = set(), deque(maxlen=5000), {}
+candle_store = {}
+feed, event_loop = None, None
+
+class CandleInput(BaseModel):
+    timestamp: str
+    open: float
+    high: float
+    low: float
+    close: float
+
+class ZoneRequest(BaseModel):
+    candles: list[CandleInput]
+    threshold: float = Field(default=51.0, gt=0)
+
+class BreadthRequest(BaseModel):
+    stocks: list[dict]
+
+def ingest_tick(message: dict):
+    ticks.append(message)
+    token = str(message.get("token") or message.get("symbolToken") or "UNKNOWN")
+    raw_price = message.get("last_traded_price", message.get("ltp"))
+    if raw_price is not None:
+        try:
+            # SmartAPI V2 last_traded_price is expressed in paise.
+            price = float(raw_price) / 100.0 if "last_traded_price" in message else float(raw_price)
+            raw_time = message.get("exchange_timestamp") or message.get("exchangeTimestamp")
+            stamp = int(float(raw_time) / 1000) if raw_time else int(time.time())
+            minute = stamp - stamp % 60
+            bucket = candle_store.setdefault(token, deque(maxlen=1500))
+            if not bucket or bucket[-1]["time"] != minute:
+                bucket.append({"time":minute,"open":price,"high":price,"low":price,"close":price})
+            else:
+                bar = bucket[-1]
+                bar["high"] = max(bar["high"],price)
+                bar["low"] = min(bar["low"],price)
+                bar["close"] = price
+            quote = {"token":token,"last":price,"time":stamp,"received_at":datetime.now(timezone.utc).isoformat()}
+            latest[token] = quote
+            if event_loop and event_loop.is_running():
+                asyncio.run_coroutine_threadsafe(broadcast({"type":"tick","data":quote}),event_loop)
+        except (TypeError,ValueError,OverflowError):
+            return
+
+async def broadcast(payload):
+    stale = []
+    for client in list(clients):
+        try: await client.send_json(payload)
+        except Exception: stale.append(client)
+    for client in stale: clients.discard(client)
+
+@app.on_event("startup")
+async def startup():
+    global feed,event_loop
+    event_loop = asyncio.get_running_loop()
+    feed = AngelOneFeed(ingest_tick)
+    if os.getenv("ANGEL_API_KEY"): feed.start()
+
+@app.get("/")
+def home():
+    return FileResponse(ROOT / "frontend" / "index.html")
+
+@app.get("/health")
+def health():
+    return {"status":"healthy","service":"wickdesk","version":"1.0.0"}
+
+@app.get("/api/v1/config")
+def public_config():
+    return {"nifty_token":os.getenv("ANGEL_NIFTY_TOKEN"),"futures_token":os.getenv("ANGEL_FUTURES_TOKEN"),"sensex_token":os.getenv("ANGEL_SENSEX_TOKEN"),"timezone":"Asia/Kolkata"}
+
+@app.get("/api/v1/feed/status")
+def feed_status():
+    return {"provider":"angel_one","state":feed.state if feed else {"connected":False,"configured":False},"ticks_received":len(ticks),"symbols_with_latest_price":len(latest)}
+
+@app.get("/api/v1/market/latest")
+def market_latest():
+    return {"quotes":list(latest.values()),"as_of":datetime.now(timezone.utc).isoformat()}
+
+@app.get("/api/v1/market/candles")
+def market_candles(token: str):
+    return {"token":token,"candles":list(candle_store.get(token,[]))}
+
+@app.post("/api/v1/calculate/zone")
+def calculate_zone(request: ZoneRequest):
+    try:
+        zone = build_zone([Candle(**x.model_dump()) for x in request.candles],request.threshold)
+        return zone.__dict__
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc))
+
+@app.post("/api/v1/calculate/breadth")
+def calculate_breadth(request: BreadthRequest):
+    return breadth_snapshot(request.stocks)
+
+@app.post("/api/v1/calculate/direction")
+def calculate_direction(payload: dict):
+    if "closes" not in payload or "zone_low" not in payload:
+        raise HTTPException(status_code=422,detail="closes and zone_low are required")
+    return direction_state(payload["closes"],float(payload["zone_low"]))
+
+@app.websocket("/ws/market")
+async def market_socket(socket: WebSocket):
+    await socket.accept()
+    clients.add(socket)
+    await socket.send_json({"type":"status","data":feed.state if feed else {"connected":False}})
+    try:
+        while True: await socket.receive_text()
+    except WebSocketDisconnect:
+        clients.discard(socket)
