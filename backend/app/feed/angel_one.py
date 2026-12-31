@@ -54,7 +54,18 @@ class AngelOneFeed:
                     if not isinstance(response,dict) or not response.get("status"):
                         message=(response or {}).get("message","historical API returned no success status") if isinstance(response,dict) else "invalid historical API response"
                         code=(response or {}).get("errorcode","") if isinstance(response,dict) else ""
-                        raise RuntimeError(f"{code} {message}".strip())
+                        detail=f"{code} {message}".strip()
+                        # AG8004 / Invalid API Key is account/API-key scoped, not
+                        # instrument scoped. Stop immediately instead of issuing
+                        # 53 identical failing requests.
+                        if "AG8004" in detail.upper() or "INVALID API KEY" in detail.upper():
+                            self.state.update(history_state="error",history_blocked_reason=detail,
+                                              history_symbols=0,history_candles=0,
+                                              history_errors=[{"symbol":item.get("symbol","unknown"),
+                                                               "token":str(item.get("token","")),
+                                                               "error":detail}])
+                            return
+                        raise RuntimeError(detail)
                     rows=response.get("data") or []
                     for row in rows:
                         if not isinstance(row,(list,tuple)) or len(row)<5:
