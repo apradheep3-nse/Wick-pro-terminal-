@@ -88,3 +88,6 @@ Chronological splits only; random shuffle prohibited. Features must be known at 
 
 ## First execution
 Inventory source and datasets. Locate/request original Pine Script, backend, tests and historical candles. Verify all five zones. Audit 1-minute NIFTY and NIFTY Futures data. Reproduce 91.6 baseline without optimization. Only then run 24 experiments. Do not prioritize UI polish or unrelated indicators. Do not place live orders.
+
+## Parameterized wick-threshold policy (authoritative clarification)
+The wick threshold is a user-configurable experiment parameter, not an immutable strategy constant. The Wick Desk specification sets 51 points as its default input. The value 91.6 is an important testable value/control experiment, not a permanently fixed setting and not a replacement for 51. The research engine must accept a threshold per backtest/run, store it in the run manifest, and compare values such as 51 and 91.6 on identical data and identical execution assumptions. Never hardcode either value into the calculation formula. Preserve each run as a separately identified configuration; do not optimize on the final holdout. All other strategy invariants remain source-controlled and must be verified against the original Pine Script.
