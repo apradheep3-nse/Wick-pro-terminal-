@@ -33,7 +33,7 @@ Do NOT configure `ANGEL_SYMBOL_TOKENS`, `ANGEL_NIFTY_TOKEN`, `ANGEL_FUTURES_TOKE
 
 ## Executable foundation
 
-Responsive dashboard, Lightweight Charts, FastAPI, Angel One SmartAPI WebSocket adapter, automatic scrip-master token discovery, live tick-to-minute candle aggregation, configurable Wick Zone calculation, three-close PUT confirmation, a standalone breadth calculation endpoint, Docker/Render deployment and CI tests. The live per-stock opening-reference/zone pipeline, synchronized breadth overlay, historical replay/backtest runner and option-chain pipeline are not yet wired into the running terminal.
+Responsive dashboard, Lightweight Charts, FastAPI, Angel One SmartAPI WebSocket adapter, automatic scrip-master token discovery, live tick-to-minute candle aggregation, configurable Wick Zone calculation with session-aligned 1m/3m/5m/10m/15m/30m/60m aggregation, three-close PUT confirmation, a standalone breadth calculation endpoint, Docker/Render deployment and CI tests. The live per-stock opening-reference/zone pipeline, synchronized breadth overlay, historical replay/backtest runner and option-chain pipeline are not yet wired into the running terminal.
 
 This is an initial executable foundation, not a completed production terminal. Live data still requires valid SmartAPI authentication and successful broker connectivity. AI agents do not autonomously rewrite or deploy source code in this build; CI is the current deterministic quality gate.
 
@@ -58,7 +58,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 - `GET /api/v1/feed/status`
 - `GET /api/v1/market/latest`
 - `GET /api/v1/market/candles?token=...`
-- `POST /api/v1/calculate/zone`
+- `POST /api/v1/calculate/zone` (raw candles, configurable threshold)
+- `POST /api/v1/calculate/zone/timeframe` (raw 1-minute input, NSE-session-aligned completed timeframe aggregation, configurable threshold)
 - `POST /api/v1/calculate/breadth`
 - `POST /api/v1/calculate/direction`
 - `WS /ws/market`
