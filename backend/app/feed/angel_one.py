@@ -1,5 +1,5 @@
 """Angel One SmartAPI WebSocket adapter with automatic scrip-master discovery."""
-import os, threading, time, logging
+import os, threading, time, logging, socket, ipaddress, requests
 from datetime import datetime, time as clock_time
 from zoneinfo import ZoneInfo
 from app.feed.instrument_master import resolve_instruments
@@ -23,6 +23,26 @@ class AngelOneFeed:
         self.state["configured"]=True
         self.thread=threading.Thread(target=self._run,daemon=True,name="angel-one-feed")
         self.thread.start()
+
+    def _configure_smartapi_network_headers(self, smart):
+        """Replace SmartAPI SDK's hard-coded IP headers with this Render instance's real network identity.
+
+        The upstream SDK detects the public IP, then overwrites it with a fixed
+        historical address and uses loopback for the local IP. SmartAPI REST
+        requests require X-ClientPublicIP and X-ClientLocalIP, so correct them
+        before login and all subsequent REST calls.
+        """
+        response = requests.get("https://api.ipify.org", timeout=8)
+        response.raise_for_status()
+        public_ip = str(response.text).strip()
+        ipaddress.ip_address(public_ip)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("1.1.1.1", 80))
+            local_ip = probe.getsockname()[0]
+        ipaddress.ip_address(local_ip)
+        smart.clientPublicIp = public_ip
+        smart.clientLocalIp = local_ip
+        self.state["rest_network_headers"] = "runtime_ip_configured"
 
     def _get_historical_candles(self, smart, params):
         """Use the official Angel One SmartAPI SDK historical-data method.
@@ -134,14 +154,27 @@ class AngelOneFeed:
             self.state.update(instrument_master="loaded",subscriptions=sum(len(x["tokens"]) for x in self.instruments["token_list"]),stock_count=self.instruments["stock_count"],universe_source=self.instruments["universe_source"],missing_stocks=self.instruments["missing_stocks"],resolved_at=self.instruments["resolved_at"],instruments={"nifty":self.instruments["nifty"],"futures":self.instruments["futures"],"sensex":self.instruments["sensex"]})
             api_key,client=os.environ["ANGEL_API_KEY"],os.environ["ANGEL_CLIENT_CODE"]
             smart=SmartConnect(api_key=api_key)
+            try:
+                self._configure_smartapi_network_headers(smart)
+            except Exception as exc:
+                # Keep the live WebSocket available, but do not issue historical
+                # requests with the SDK's known hard-coded/loopback IP headers.
+                self.state.update(
+                    rest_network_headers="unavailable",
+                    history_state="error",
+                    history_error_class="smartapi_network_identity_unavailable",
+                    history_next_action="The server could not determine its public/local IP headers; retry after network access is restored.",
+                    history_errors=[{"symbol":"NIFTY","error":f"REST network identity unavailable: {type(exc).__name__}"}]
+                )
             self.state["auth_state"]="authenticating"
             session=smart.generateSession(client,os.environ["ANGEL_PIN"],pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now())
             if not session or not session.get("status"):
                 self.state["auth_state"]="failed"
                 raise RuntimeError("Angel One authentication failed. Saved credentials were kept; use Reconnect to retry.")
             self.state["auth_state"]="authenticated"
-            self.history_thread=threading.Thread(target=self._backfill_today,args=(smart,),daemon=True,name="angel-history-backfill")
-            self.history_thread.start()
+            if self.state.get("rest_network_headers") == "runtime_ip_configured":
+                self.history_thread=threading.Thread(target=self._backfill_today,args=(smart,),daemon=True,name="angel-history-backfill")
+                self.history_thread.start()
             ws=SmartWebSocketV2(session["data"]["jwtToken"],api_key,client,smart.getfeedToken())
             def opened(_):
                 self.state.update(socket_open=True,connected=False,last_error=None)
