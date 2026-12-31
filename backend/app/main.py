@@ -54,8 +54,10 @@ def ingest_tick(message: dict):
             latest[token] = quote
             if event_loop and event_loop.is_running():
                 asyncio.run_coroutine_threadsafe(broadcast({"type":"tick","data":quote}),event_loop)
+            return True
         except (TypeError,ValueError,OverflowError):
-            return
+            return False
+    return False
 
 async def broadcast(payload):
     stale = []
@@ -98,7 +100,12 @@ def public_config():
 
 @app.get("/api/v1/feed/status")
 def feed_status():
-    return {"provider":"angel_one","state":feed.state if feed else {"connected":False,"configured":False},"ticks_received":len(ticks),"symbols_with_latest_price":len(latest)}
+    state = dict(feed.state) if feed else {"socket_open":False,"connected":False,"configured":False}
+    last_tick = state.get("last_message_at")
+    fresh = bool(last_tick and time.time() - last_tick <= 15)
+    state["connected"] = bool(state.get("socket_open") and fresh)
+    state["stale"] = bool(last_tick and not fresh)
+    return {"provider":"angel_one","state":state,"ticks_received":len(ticks),"symbols_with_latest_price":len(latest)}
 
 @app.get("/api/v1/market/latest")
 def market_latest():
