@@ -1,6 +1,6 @@
 # WICK PRO — LIVE CHART ENGINE AND DATA PIPELINE
 
-## 1. Preserve the earlier Termux-built chart work
+## 1. Preserve the earlier Android-built chart work
 The earlier Android implementation is a real foundation, not something to discard:
 - React Native + WebView chart surface.
 - TradingView Lightweight Charts embedded in local chart HTML.
@@ -73,8 +73,8 @@ Every market event should include:
 
 Derived outputs must carry calculation timestamp, source candle timestamp, strategy version and status. This enables exact replay of the same event stream in live and backtest.
 
-## 7. Termux deployment constraints
-The development environment is Android + Termux. Avoid repeated installation loops involving native/Rust builds such as watchfiles or pydantic-core. Prefer existing installed packages only after checking, or a standard-library-first Python service using http.server, sqlite3, json, urllib, hmac and hashlib where feasible. Do not assume FastAPI is installed in a fresh environment. Never claim a dependency or server is installed without a direct check.
+## 7. Android-first operating constraints
+The user operates primarily from an Android phone and browser. Routine setup, diagnostics and deployment should be browser-first and should not require command-line work from the user. Keep deployment dependencies reproducible, avoid unnecessary native/Rust build chains, and verify actual build/runtime status before claiming a dependency or service is available.
 
 ## 8. Operational tests
 - Tick aggregation handles same-minute update, minute rollover, out-of-order tick and duplicate.
