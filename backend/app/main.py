@@ -131,8 +131,9 @@ def _upsert_candle(token: str, candle: dict):
                         "source":old.get("source","historical")}
             candle=merged
         else:
+            incoming_source=candle.get("source")
             candle={k:candle[k] for k in ("time","open","high","low","close")}
-            candle["source"]="live" if candle.get("source")=="live" else "historical"
+            candle["source"]="live" if incoming_source=="live" else "historical"
         by_time[stamp]=candle
         candle_store[token]=deque([by_time[k] for k in sorted(by_time)][-1500:],maxlen=1500)
 
