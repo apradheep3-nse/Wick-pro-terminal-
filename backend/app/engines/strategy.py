@@ -25,7 +25,7 @@ class Zone:
 def lower_wick(c: Candle) -> float:
     return max(0.0, min(c.open, c.close) - c.low)
 
-def build_zone(candles: Iterable[Candle], threshold: float = 51.0) -> Zone:
+def build_zone(candles: Iterable[Candle], threshold: float = 91.6) -> Zone:
     if threshold <= 0:
         raise ValueError('threshold must be greater than zero')
     total = 0.0
