@@ -31,7 +31,8 @@ def _minute_coverage(from_dt, to_dt, seen_minutes, now=None):
     """Measure completed one-minute bars; the currently forming minute is excluded."""
     ist = ZoneInfo("Asia/Kolkata")
     current = (now or datetime.now(ist)).astimezone(ist).replace(second=0, microsecond=0)
-    completed_to = min(to_dt, current - timedelta(minutes=1))
+    session_last_bar = from_dt.replace(hour=15, minute=29, second=0, microsecond=0)
+    completed_to = min(to_dt, current - timedelta(minutes=1), session_last_bar)
     if completed_to < from_dt:
         return {"expected": 0, "received": 0, "missing": 0, "missing_first": [], "complete": True}
     expected = int((completed_to - from_dt).total_seconds() // 60) + 1
@@ -316,6 +317,9 @@ class AngelOneFeed:
                                 history_retry_seconds=0,
                                 history_today_symbols=len(today_done),
                                 history_symbols=len(today_done),
+                                history_coverage=today_coverage,
+                                history_coverage_complete=len(today_done),
+                                history_coverage_incomplete=sum(1 for item in today_coverage.values() if not item["complete"]),
                                 history_total_symbols_completed=len(completed_all),
                                 history_candles=total,
                                 history_requests_completed=done_requests,
@@ -345,6 +349,7 @@ class AngelOneFeed:
                     history_symbols=len(today_done),
                     history_coverage=today_coverage,
                     history_coverage_complete=len(today_done),
+                    history_coverage_incomplete=sum(1 for item in today_coverage.values() if not item["complete"]),
                     history_total_symbols_completed=len(completed_all),
                     history_candles=total,
                     history_requests_completed=done_requests,
