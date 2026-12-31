@@ -16,6 +16,9 @@ Final decision: (A) one precisely defined setup that survives independent review
 
 These are five functional layers, not five interchangeable chatbots. AI proposes and critiques; deterministic code calculates. Never simulate an unavailable model call.
 
+## Terminal/chart requirements
+Read `docs/TERMINAL_ARCHITECTURE.md`, `docs/PRIMARY_CHART_AND_STOCK_BREADTH_SPEC.md` and `docs/LIVE_CHART_ENGINE_AND_DATA_PIPELINE.md` before planning implementation. Preserve the earlier Termux WebView/Lightweight Charts + SQLite chart engine and its one-minute update contract where source confirms it. The main NIFTY chart must carry synchronized green Above% and red Below% stock-breadth series on a secondary 0–100% scale and shared time axis. Display eligible coverage and Inside/Not-formed/Unavailable counts. Do not use a separate default breadth chart. Section-level owners are defined in `prompts/MODULE_AGENT_PROMPTS.md`.
+
 ## Immutable baseline
 - Lower-wick accumulation threshold: 91.6. Do not silently substitute 91.5.
 - Gap activation threshold: 0.
