@@ -22,68 +22,6 @@ candle_store = {}
 feed, event_loop = None, None
 candle_lock = threading.RLock()
 
-def _credential_cipher():
-    from cryptography.fernet import Fernet
-    password = os.getenv("WICKDESK_SETTINGS_PASSWORD", "")
-    if len(password) < 12:
-        raise RuntimeError("WICKDESK_SETTINGS_PASSWORD is not configured.")
-    # Stable key derivation: the same server settings password decrypts credentials
-    # after redeploys; the derived key is never stored in the database.
-    salt = b"wickdesk-angel-one-credentials-v1"
-    key = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600000, dklen=32)
-    return Fernet(base64.urlsafe_b64encode(key))
-
-def _db_connect():
-    url = os.getenv("DATABASE_URL", "")
-    if not url:
-        raise RuntimeError("DATABASE_URL is not configured; refusing volatile credential storage.")
-    import psycopg
-    return psycopg.connect(url, connect_timeout=10)
-
-def _init_credential_store():
-    with _db_connect() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS public.wickdesk_private_settings (
-                setting_id SMALLINT PRIMARY KEY CHECK (setting_id = 1),
-                encrypted_payload TEXT NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-
-def _credential_store_status():
-    try:
-        with _db_connect() as conn:
-            row = conn.execute(
-                "SELECT updated_at FROM public.wickdesk_private_settings WHERE setting_id=1"
-            ).fetchone()
-        return {"database_reachable": True, "credentials_saved": bool(row),
-                "credentials_updated_at": row[0].isoformat() if row else None}
-    except Exception as exc:
-        return {"database_reachable": False, "credentials_saved": False,
-                "credentials_updated_at": None, "database_error": type(exc).__name__}
-
-def _load_saved_credentials():
-    with _db_connect() as conn:
-        row = conn.execute(
-            "SELECT encrypted_payload FROM public.wickdesk_private_settings WHERE setting_id=1"
-        ).fetchone()
-    if not row:
-        return False
-    payload = json.loads(_credential_cipher().decrypt(row[0].encode()).decode())
-    for key, value in payload.items():
-        os.environ[key] = value
-    return True
-
-def _save_credentials(payload):
-    encrypted = _credential_cipher().encrypt(json.dumps(payload).encode()).decode()
-    with _db_connect() as conn:
-        conn.execute("""
-            INSERT INTO public.wickdesk_private_settings(setting_id, encrypted_payload, updated_at)
-            VALUES (1, %s, NOW())
-            ON CONFLICT(setting_id) DO UPDATE
-            SET encrypted_payload=EXCLUDED.encrypted_payload, updated_at=NOW()
-        """, (encrypted,))
-
 class CandleInput(BaseModel):
     timestamp: str
     open: float
@@ -102,12 +40,10 @@ class BreadthRequest(BaseModel):
     stocks: list[dict]
 
 class AngelOneSettingsRequest(BaseModel):
-    settings_password: str = Field(min_length=12, max_length=256)
-    api_key: str | None = Field(default=None, max_length=256)
-    client_code: str | None = Field(default=None, max_length=128)
-    pin: str | None = Field(default=None, max_length=128)
-    totp_secret: str | None = Field(default=None, max_length=256)
-
+    api_key: str = Field(min_length=1, max_length=256)
+    client_code: str = Field(min_length=1, max_length=128)
+    pin: str = Field(min_length=1, max_length=128)
+    totp_secret: str = Field(min_length=1, max_length=256)
 
 
 def _upsert_candle(token: str, candle: dict):
@@ -180,84 +116,40 @@ async def startup():
     global feed,event_loop
     event_loop = asyncio.get_running_loop()
     feed = AngelOneFeed(ingest_tick,ingest_historical_candle)
-    try:
-        _init_credential_store()
-        restored = _load_saved_credentials()
-        if restored:
-            feed.start()
-    except Exception as exc:
-        feed.state["last_error"] = f"Credential store unavailable: {type(exc).__name__}"
-        feed.state["credential_store"] = "unavailable"
+
 
 @app.get("/api/v1/settings/status")
 def settings_status():
     keys = ["ANGEL_API_KEY", "ANGEL_CLIENT_CODE", "ANGEL_PIN", "ANGEL_TOTP_SECRET"]
     configured = all(bool(os.getenv(key)) for key in keys)
-    store = _credential_store_status()
     state = dict(feed.state) if feed else {}
-    return {"provider": "angel_one", "configured": configured,
-            "credential_store": "reachable" if store["database_reachable"] else "unavailable",
-            **store, "auth_state": state.get("auth_state", "not_started"),
-            "feed_state": "socket_open" if state.get("socket_open") else "offline",
-            "data_fresh": bool(state.get("last_message_at") and time.time()-state.get("last_message_at")<=15),
-            "last_error": state.get("last_error"),
-            "instrument_master": state.get("instrument_master", "not loaded")}
+    return {"provider":"angel_one", "configured":configured,
+            "credential_store":"memory_only", "credentials_saved":configured,
+            "auth_state":state.get("auth_state","not_started"),
+            "feed_state":"socket_open" if state.get("socket_open") else "offline",
+            "data_fresh":bool(state.get("last_message_at") and time.time()-state.get("last_message_at")<=15),
+            "last_error":state.get("last_error"),
+            "instrument_master":state.get("instrument_master","not loaded")}
 
-@app.post("/api/v1/settings/angel-one/reconnect")
-def reconnect_saved_angel_one():
-    global feed
-    try:
-        _init_credential_store()
-        restored = _load_saved_credentials()
-        if not restored:
-            raise HTTPException(status_code=404, detail="No saved Angel One credentials found. Enter them once in Connection Settings.")
-        feed = AngelOneFeed(ingest_tick,ingest_historical_candle)
-        feed.start()
-        return {"saved": True, "started": True,
-                "message": "Using the existing encrypted credentials. No API key or TOTP re-entry required."}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Could not restore saved credentials: {type(exc).__name__}. Your saved record has not been deleted.")
 
 @app.post("/api/v1/settings/angel-one")
 def save_angel_one_settings(request: AngelOneSettingsRequest):
-    import hmac
-    expected = os.getenv("WICKDESK_SETTINGS_PASSWORD", "")
-    if len(expected) < 12 or not hmac.compare_digest(request.settings_password, expected):
-        raise HTTPException(status_code=401, detail="Settings password is incorrect or not configured on the server.")
     global feed
-    # Persist encrypted credentials before starting the feed. Never silently fall back
-    # to process memory: Render Free restarts and redeploys discard in-memory state.
-    # Allow a targeted credential correction (for example, API key only)
-    # without making the user re-enter PIN/TOTP or changing the Neon store.
-    payload = {}
-    submitted = {
-        "ANGEL_API_KEY": request.api_key,
-        "ANGEL_CLIENT_CODE": request.client_code,
-        "ANGEL_PIN": request.pin,
-        "ANGEL_TOTP_SECRET": request.totp_secret,
+    payload = {
+        "ANGEL_API_KEY": request.api_key.strip(),
+        "ANGEL_CLIENT_CODE": request.client_code.strip(),
+        "ANGEL_PIN": request.pin.strip(),
+        "ANGEL_TOTP_SECRET": request.totp_secret.strip(),
     }
-    for key, value in submitted.items():
-        if value and value.strip():
-            payload[key] = value.strip()
-        elif os.getenv(key):
-            payload[key] = os.environ[key]
-    if set(payload) != set(submitted):
-        raise HTTPException(status_code=422, detail="Enter the missing Angel One credentials. For an existing setup, you can update only the API key and leave the other credential fields blank.")
-    api_key_value = payload["ANGEL_API_KEY"].lower()
-    if "credentials are encrypted in neon" in api_key_value or "after the first save" in api_key_value:
-        raise HTTPException(status_code=422, detail="The API Key field contains the Neon help message, not an Angel One SmartAPI key. Enter the API key from your existing SmartAPI app.")
-    try:
-        _save_credentials(payload)
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Secure credential storage unavailable: {type(exc).__name__}. Configure DATABASE_URL and verify the database connection.")
-    for key, value in payload.items():
+    if not all(payload.values()):
+        raise HTTPException(status_code=422, detail="Enter all four Angel One credentials.")
+    for key,value in payload.items():
         os.environ[key] = value
     feed = AngelOneFeed(ingest_tick,ingest_historical_candle)
     feed.start()
-    return {"saved": True, "persistent": True,
-            "message": "Saved securely to Neon. Angel One login is starting; check connection status below."}
+    return {"configured":True, "started":True, "credential_store":"memory_only",
+            "message":"Angel One login and 09:15 history backfill are starting."}
+
 
 @app.get("/")
 def home():
