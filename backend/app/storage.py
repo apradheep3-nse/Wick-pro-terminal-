@@ -56,17 +56,20 @@ class CandleRepository:
             batch=self.pending[:]; self.pending.clear()
         try:
             with self._connect() as conn:
-                conn.executemany("""INSERT INTO wickdesk_candles
-                    (token,ts,open,high,low,close,volume,day_volume,source) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                    ON CONFLICT(token,ts) DO UPDATE SET
-                    open=CASE WHEN EXCLUDED.source='historical' THEN EXCLUDED.open ELSE wickdesk_candles.open END,
-                    high=GREATEST(wickdesk_candles.high,EXCLUDED.high),
-                    low=LEAST(wickdesk_candles.low,EXCLUDED.low),
-                    close=CASE WHEN EXCLUDED.source='live' OR wickdesk_candles.source<>'live' THEN EXCLUDED.close ELSE wickdesk_candles.close END,
-                    volume=COALESCE(EXCLUDED.volume,wickdesk_candles.volume),
-                    day_volume=COALESCE(EXCLUDED.day_volume,wickdesk_candles.day_volume),
-                    source=CASE WHEN EXCLUDED.source='live' THEN 'live' ELSE wickdesk_candles.source END,
-                    updated_at=NOW()""",batch)
+                # psycopg 3 exposes executemany() on Cursor, not Connection.
+                with conn.cursor() as cur:
+                    cur.executemany("""INSERT INTO wickdesk_candles
+                        (token,ts,open,high,low,close,volume,day_volume,source) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                        ON CONFLICT(token,ts) DO UPDATE SET
+                        open=CASE WHEN EXCLUDED.source='historical' THEN EXCLUDED.open ELSE wickdesk_candles.open END,
+                        high=GREATEST(wickdesk_candles.high,EXCLUDED.high),
+                        low=LEAST(wickdesk_candles.low,EXCLUDED.low),
+                        close=CASE WHEN EXCLUDED.source='live' OR wickdesk_candles.source<>'live' THEN EXCLUDED.close ELSE wickdesk_candles.close END,
+                        volume=COALESCE(EXCLUDED.volume,wickdesk_candles.volume),
+                        day_volume=COALESCE(EXCLUDED.day_volume,wickdesk_candles.day_volume),
+                        source=CASE WHEN EXCLUDED.source='live' THEN 'live' ELSE wickdesk_candles.source END,
+                        updated_at=NOW()""",batch)
+            self.error=None
             return True
         except Exception as exc:
             with self.lock: self.pending=batch+self.pending
