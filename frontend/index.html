@@ -27,6 +27,17 @@
 </aside></section>
 <section class="lower">
 <div class="panel box"><div class="panelhead">NIFTY 50 STOCK MONITOR <span class="tag">LIVE SUBSCRIPTIONS</span></div><div class="tablewrap"><table><thead><tr><th>SYMBOL / TOKEN</th><th>LAST PRICE</th><th>ZONE</th><th>STATUS</th></tr></thead><tbody id="stocks"><tr><td colspan="4" class="muted">Waiting for automatic stock-token mapping and live ticks.</td></tr></tbody></table></div></div>
+<div class="panel box"><div class="panelhead">ANGEL ONE · CONNECTION SETTINGS</div>
+<div class="sub" id="angelSettingsStatus">Checking secure settings status…</div>
+<div style="display:grid;gap:8px;margin-top:10px">
+<label class="muted">Settings password<input id="angelSettingsPassword" type="password" autocomplete="current-password" placeholder="Server settings password" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
+<label class="muted">SmartAPI key<input id="angelApiKey" type="password" autocomplete="off" placeholder="Angel One API key" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
+<label class="muted">Client code<input id="angelClientCode" type="text" autocomplete="off" placeholder="Angel One client code" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
+<label class="muted">PIN<input id="angelPin" type="password" autocomplete="off" placeholder="Trading account PIN" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
+<label class="muted">TOTP secret<input id="angelTotpSecret" type="password" autocomplete="off" placeholder="Authenticator TOTP secret" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
+<button id="saveAngelSettings" style="width:100%">Save securely & connect Angel One</button>
+<div class="sub" id="angelSettingsNote">Credentials are sent directly to the backend and are never returned to the page. Set WICKDESK_SETTINGS_PASSWORD in Render before using this form. Credentials currently stay in server memory and must be entered again after a service restart or redeploy.</div>
+</div></div>
 <div class="panel box"><div class="panelhead">RESEARCH & CONTROL</div><div class="metric"><span class="muted">Historical replay</span><span class="tag">Not implemented</span></div><div class="metric"><span class="muted">Threshold experiment</span><span class="tag">Configurable API</span></div><div class="metric"><span class="muted">AI self-repair</span><span class="tag">Not enabled yet</span></div><div class="metric"><span class="muted">Deployment checks</span><span class="tag">GitHub CI</span></div></div>
 </section></main>
 <script>
@@ -60,5 +71,26 @@ async function calculateZone(){
 }
 document.getElementById('calculateZone').addEventListener('click',calculateZone);
 
+async function refreshAngelSettings(){
+ try{
+  const state=await fetch('/api/v1/settings/status').then(r=>r.json());
+  document.getElementById('angelSettingsStatus').textContent=state.configured?(state.connected?'Angel One connected · instrument master '+state.instrument_master:'Credentials loaded · feed '+(state.instrument_master||'starting')):'Angel One credentials not configured';
+ }catch(e){document.getElementById('angelSettingsStatus').textContent='Settings status unavailable'}
+}
+async function saveAngelSettings(){
+ const button=document.getElementById('saveAngelSettings'),note=document.getElementById('angelSettingsNote');
+ const payload={settings_password:document.getElementById('angelSettingsPassword').value,api_key:document.getElementById('angelApiKey').value,client_code:document.getElementById('angelClientCode').value,pin:document.getElementById('angelPin').value,totp_secret:document.getElementById('angelTotpSecret').value};
+ if(Object.values(payload).some(v=>!v.trim())){note.textContent='Fill all five fields before connecting.';return}
+ button.disabled=true;note.textContent='Sending credentials securely to the backend…';
+ try{
+  const response=await fetch('/api/v1/settings/angel-one',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const result=await response.json();if(!response.ok)throw new Error(result.detail||'Connection setup failed');
+  ['angelSettingsPassword','angelApiKey','angelClientCode','angelPin','angelTotpSecret'].forEach(id=>document.getElementById(id).value='');
+  note.textContent=result.message;await refreshAngelSettings();setTimeout(refresh,1500);
+ }catch(error){note.textContent='Could not save settings: '+error.message}
+ finally{button.disabled=false}
+}
+document.getElementById('saveAngelSettings').addEventListener('click',saveAngelSettings);
+refreshAngelSettings();
 document.getElementById('refresh').onclick=refresh;refresh();connect();setInterval(refresh,5000);
 </script></body></html>
