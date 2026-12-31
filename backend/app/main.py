@@ -117,8 +117,9 @@ def _upsert_candle(token: str, candle: dict):
         by_time={int(row["time"]):dict(row) for row in existing}
         stamp=int(candle["time"])
         old=by_time.get(stamp)
-        if old and candle.get("source")=="live":
-            candle={"time":stamp,"open":old["open"],"high":max(old["high"],candle["high"]),"low":min(old["low"],candle["low"]),"close":candle["close"]}
+        if old:
+            is_live=candle.get("source")=="live"
+            candle={"time":stamp,"open":old["open"] if is_live else candle["open"],"high":max(old["high"],candle["high"]),"low":min(old["low"],candle["low"]),"close":candle["close"] if is_live else old["close"]}
         else:
             candle={k:candle[k] for k in ("time","open","high","low","close")}
         by_time[stamp]=candle
@@ -142,9 +143,9 @@ def ingest_tick(message: dict):
             bucket = candle_store.get(token,deque())
             previous=next((bar for bar in reversed(bucket) if bar["time"]==minute),None)
             if previous:
-                bar={"time":minute,"open":previous["open"],"high":max(previous["high"],price),"low":min(previous["low"],price),"close":price}
+                bar={"time":minute,"open":previous["open"],"high":max(previous["high"],price),"low":min(previous["low"],price),"close":price,"source":"live"}
             else:
-                bar={"time":minute,"open":price,"high":price,"low":price,"close":price}
+                bar={"time":minute,"open":price,"high":price,"low":price,"close":price,"source":"live"}
             _upsert_candle(token,bar)
             quote = {"token":token,"last":price,"time":stamp,"received_at":datetime.now(timezone.utc).isoformat()}
             latest[token] = quote
