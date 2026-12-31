@@ -233,7 +233,7 @@ def market_history_status():
             "candles_loaded":state.get("history_candles",0),
             "started_at":state.get("history_started_at"),
             "errors":state.get("history_errors",[]),
-            "completed_at":state.get("history_completed_at"),"start_date":state.get("history_start_date"),"end_date":state.get("history_end_date"),"window_days":state.get("history_window_days"),"requests_completed":state.get("history_requests_completed",0),"requests_expected":state.get("history_requests_expected",0),"storage":repository.status(),"storage_warning":state.get("history_storage_warning")}
+            "completed_at":state.get("history_completed_at"),"start_date":state.get("history_start_date"),"end_date":state.get("history_end_date"),"window_days":state.get("history_window_days"),"requests_completed":state.get("history_requests_completed",0),"requests_expected":state.get("history_requests_expected",0),"coverage_complete":state.get("history_coverage_complete",0),"coverage_incomplete":state.get("history_coverage_incomplete",0),"coverage_by_symbol":state.get("history_coverage",{}),"storage":repository.status(),"storage_warning":state.get("history_storage_warning")}
 
 @app.post("/api/v1/calculate/zone")
 def calculate_zone(request: ZoneRequest):
