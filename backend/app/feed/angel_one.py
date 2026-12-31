@@ -7,7 +7,7 @@ class AngelOneFeed:
         self.on_tick=on_tick
         self.thread=None
         self.instruments=None
-        self.state={"provider":"angel_one","configured":False,"socket_open":False,"connected":False,"subscriptions":0,"last_message_at":None,"last_error":None,"instrument_master":"not loaded","stock_count":0}
+        self.state={"provider":"angel_one","configured":False,"socket_open":False,"connected":False,"subscriptions":0,"last_message_at":None,"last_error":None,"auth_state":"not_started","instrument_master":"not loaded","stock_count":0}
 
     def start(self):
         keys=["ANGEL_API_KEY","ANGEL_CLIENT_CODE","ANGEL_PIN","ANGEL_TOTP_SECRET"]
@@ -29,9 +29,12 @@ class AngelOneFeed:
             self.state.update(instrument_master="loaded",subscriptions=sum(len(x["tokens"]) for x in self.instruments["token_list"]),stock_count=self.instruments["stock_count"],universe_source=self.instruments["universe_source"],missing_stocks=self.instruments["missing_stocks"],resolved_at=self.instruments["resolved_at"],instruments={"nifty":self.instruments["nifty"],"futures":self.instruments["futures"],"sensex":self.instruments["sensex"]})
             api_key,client=os.environ["ANGEL_API_KEY"],os.environ["ANGEL_CLIENT_CODE"]
             smart=SmartConnect(api_key=api_key)
+            self.state["auth_state"]="authenticating"
             session=smart.generateSession(client,os.environ["ANGEL_PIN"],pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now())
             if not session or not session.get("status"):
-                raise RuntimeError("Angel One authentication failed; verify SmartAPI access and credentials.")
+                self.state["auth_state"]="failed"
+                raise RuntimeError("Angel One authentication failed. Saved credentials were kept; use Reconnect to retry.")
+            self.state["auth_state"]="authenticated"
             ws=SmartWebSocketV2(session["data"]["jwtToken"],api_key,client,smart.getfeedToken())
             def opened(_):
                 self.state.update(socket_open=True,connected=False,last_error=None)
@@ -46,4 +49,6 @@ class AngelOneFeed:
             ws.on_open,ws.on_data,ws.on_error,ws.on_close=opened,received,failed,closed
             ws.connect()
         except Exception as exc:
+            if self.state.get("auth_state") != "authenticated":
+                self.state["auth_state"]="failed"
             self.state.update(socket_open=False,connected=False,last_error=f"{type(exc).__name__}: {exc}")
