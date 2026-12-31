@@ -17,11 +17,11 @@
 <section class="layout">
 <div class="panel chartpanel"><div class="panelhead"><span>NIFTY · MARKET CHART</span><div class="actions"><span class="tag">1 MIN</span><span class="tag">IST</span><button id="refresh">Refresh status</button></div></div><div id="chart" class="chart"></div><div class="sub">Chart uses verified historical candles merged with live ticks when available.</div></div>
 <aside class="side">
-<div class="panel box"><div class="panelhead">WICK ZONE · RESEARCH</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0">
+<div class="panel box"><div class="panelhead">WICK ZONE · TODAY</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0">
 <label class="muted">Wick threshold (points)<input id="zoneThreshold" type="number" min="0.01" step="0.1" value="91.6" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <label class="muted">Zone timeframe<select id="zoneTimeframe" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"><option value="1">1 minute</option><option value="3">3 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select></label>
-</div><button id="calculateZone" style="width:100%">Run provisional candle calculation</button>
-<div class="sub" id="zoneNote" style="margin:8px 0">Prototype only: this simplified calculator is not yet a verified match for the original five-zone Pine formulas.</div>
+</div><button id="calculateZone" style="width:100%">Recalculate today’s zone</button>
+<div class="sub" id="zoneNote" style="margin:8px 0">Chart overlay uses the current single lower-wick accumulator. The original five independent Pine zones and 57-point S/R are not yet ported.</div>
 <div class="metric"><span class="muted">Zone state</span><strong id="zoneState">Awaiting candles</strong></div><div class="metric"><span class="muted">Formation</span><strong id="zoneFormation">—</strong></div><div class="metric"><span class="muted">Zone high / low</span><strong id="zoneRange">—</strong></div></div>
 <div class="panel box"><div class="panelhead">STOCK BREADTH</div><div class="sub">Live stock-zone calculation and synchronized chart overlay are not connected yet. Values remain blank until verified.</div><div class="metric"><span class="good">ABOVE %</span><strong id="above">—</strong></div><div class="metric"><span class="bad">BELOW %</span><strong id="below">—</strong></div><div class="metric"><span class="gold">INSIDE %</span><strong id="inside">—</strong></div><div class="metric"><span class="muted">Eligible stocks</span><strong id="eligible">0</strong></div></div>
 <div class="panel box"><div class="panelhead">SYSTEM DIAGNOSTICS</div><div class="diagnostic" id="diagnostics">API: checking<br>Feed: checking<br>Tick stream: waiting<br>Data quality: pending</div></div>
@@ -178,13 +178,12 @@ function updateQuote(q){
 }
 function connect(){const proto=location.protocol==='https:'?'wss':'ws';const socket=new WebSocket(proto+'://'+location.host+'/ws/market');socket.onmessage=e=>{const p=JSON.parse(e.data);if(p.type==='tick'&&p.data)updateQuote(p.data)};socket.onclose=()=>setTimeout(connect,4000)}
 
-let zoneCalculationBusy=false,zoneCalculationKey='',zoneLastResult=null;
+let zoneCalculationBusy=false,zoneCalculationPending=false,zoneCalculationKey='';
 function istDateKey(seconds){
  const d=new Date(Number(seconds)*1000+19800000);
  return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0');
 }
 function drawTodayZone(result){
- zoneLastResult=result;
  if(!result||!result.formed||!result.formation_time){
   zoneHighSeries.setData([]);zoneLowSeries.setData([]);zoneMidSeries.setData([]);
   document.getElementById('zoneState').textContent='NOT FORMED';
@@ -214,7 +213,8 @@ async function calculateZone(force=false){
  const rows=all.filter(c=>istDateKey(c.time)===today);
  if(!rows.length){note.textContent='No verified NIFTY candles for today.';return}
  const key=[today,rows.length,rows[rows.length-1].time,threshold,timeframe].join('|');
- if(zoneCalculationBusy||(!force&&key===zoneCalculationKey))return;
+ if(zoneCalculationBusy){zoneCalculationPending=true;return}
+ if(!force&&key===zoneCalculationKey)return;
  zoneCalculationBusy=true;zoneCalculationKey=key;
  if(force)note.textContent='Calculating today’s zone from verified candles…';
  try{
@@ -226,7 +226,10 @@ async function calculateZone(force=false){
  }catch(error){
   zoneCalculationKey='';
   note.textContent='Zone calculation error: '+error.message;
- }finally{zoneCalculationBusy=false}
+ }finally{
+  zoneCalculationBusy=false;
+  if(zoneCalculationPending){zoneCalculationPending=false;setTimeout(()=>calculateZone(false),0)}
+ }
 }
 function scheduleTodayZoneCalculation(){calculateZone(false)}
 document.getElementById('calculateZone').addEventListener('click',()=>calculateZone(true));
