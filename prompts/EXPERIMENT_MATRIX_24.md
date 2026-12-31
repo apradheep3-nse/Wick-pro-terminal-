@@ -1,9 +1,9 @@
 # WICK PRO — REQUIRED 24-EXPERIMENT MATRIX
 
-Run each experiment against locked 91.6 baseline first. Changed threshold/rule is separately versioned. All 24 must be logged even if data is unavailable.
+Run experiments against a clearly named strategy profile and its declared baseline. Wick Desk uses 51 as its default, with 91.6 as a separate testable comparator. The original Pine compatibility profile uses its verified source configuration. Never combine profiles or hardcode a universal threshold. Changed threshold/rule is separately versioned. All 24 must be logged even if data is unavailable.
 
 ## A. NIFTY zone structure — 1 to 6
-1. **Wick-threshold sensitivity:** compare 60, 75, 90, 91.6, 105 and 120. Keep other rules fixed. Report zone frequency, formation time, width and post-zone outcomes. 91.6 is control.
+1. **Wick-threshold sensitivity:** compare 60, 75, 90, 91.6, 105 and 120. Keep other rules fixed within each profile. Report zone frequency, formation time, width and post-zone outcomes. Compare 51 and 91.6 as separately configured runs; the source-verified Pine profile remains separate.
 2. **Gap activation:** test source-defined activation, baseline 0 and separately versioned alternatives. Do not count overnight gap as intraday. Measure activation timing, zone count and outcomes.
 3. **Formation time:** compare predeclared time-of-day buckets; do not select buckets after seeing results.
 4. **Formation-candle quality:** test range, body/wick proportions, direction, volume if available and prior-range location. Inputs must be known at signal time.
