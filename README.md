@@ -33,7 +33,7 @@ Do NOT configure `ANGEL_SYMBOL_TOKENS`, `ANGEL_NIFTY_TOKEN`, `ANGEL_FUTURES_TOKE
 
 ## Executable foundation
 
-Responsive dashboard, Lightweight Charts, FastAPI, Angel One SmartAPI WebSocket adapter, automatic scrip-master token discovery, live tick-to-minute candle aggregation, configurable Wick Zone calculation, three-close PUT confirmation, breadth calculation, Docker/Render deployment and CI tests.
+Responsive dashboard, Lightweight Charts, FastAPI, Angel One SmartAPI WebSocket adapter, automatic scrip-master token discovery, live tick-to-minute candle aggregation, configurable Wick Zone calculation, three-close PUT confirmation, a standalone breadth calculation endpoint, Docker/Render deployment and CI tests. The live per-stock opening-reference/zone pipeline, synchronized breadth overlay, historical replay/backtest runner and option-chain pipeline are not yet wired into the running terminal.
 
 This is an initial executable foundation, not a completed production terminal. Live data still requires valid SmartAPI authentication and successful broker connectivity. AI agents do not autonomously rewrite or deploy source code in this build; CI is the current deterministic quality gate.
 
