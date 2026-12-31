@@ -27,6 +27,30 @@ def _penalize_history_stream(seconds):
     with _HISTORY_RATE_LOCK:
         _HISTORY_NEXT_ALLOWED = max(_HISTORY_NEXT_ALLOWED, time.monotonic()) + seconds
 
+def _minute_coverage(from_dt, to_dt, seen_minutes, now=None):
+    """Measure completed one-minute bars; the currently forming minute is excluded."""
+    ist = ZoneInfo("Asia/Kolkata")
+    current = (now or datetime.now(ist)).astimezone(ist).replace(second=0, microsecond=0)
+    completed_to = min(to_dt, current - timedelta(minutes=1))
+    if completed_to < from_dt:
+        return {"expected": 0, "received": 0, "missing": 0, "missing_first": [], "complete": True}
+    expected = int((completed_to - from_dt).total_seconds() // 60) + 1
+    missing_stamps = [
+        int((from_dt + timedelta(minutes=i)).timestamp())
+        for i in range(expected)
+        if int((from_dt + timedelta(minutes=i)).timestamp()) not in seen_minutes
+    ]
+    return {
+        "expected": expected,
+        "received": expected - len(missing_stamps),
+        "missing": len(missing_stamps),
+        "missing_first": [
+            datetime.fromtimestamp(stamp, ist).strftime("%H:%M")
+            for stamp in missing_stamps[:12]
+        ],
+        "complete": not missing_stamps,
+    }
+
 def _build_history_windows(start_date, end_date):
     """Return newest-first windows: today's session first, then <=30-day chunks."""
     if start_date > end_date:
@@ -174,6 +198,7 @@ class AngelOneFeed:
         total = 0
         done_requests = 0
         today_done = set()
+        today_coverage = {}
         completed_all = set()
         failed_symbols = set()
         errors = []
@@ -204,6 +229,7 @@ class AngelOneFeed:
 
                 last_error = None
                 success = False
+                coverage_complete = not is_today
                 attempt = 0
                 while attempt < 3:
                     _pace_history_request()
@@ -218,6 +244,7 @@ class AngelOneFeed:
                         if not isinstance(rows, list):
                             raise RuntimeError("Historical API returned no candle list")
                         accepted_rows = 0
+                        seen_minutes = set()
                         for row in rows:
                             if not isinstance(row, (list, tuple)) or len(row) < 5:
                                 continue
@@ -241,6 +268,19 @@ class AngelOneFeed:
                             self.on_candle(token, candle)
                             total += 1
                             accepted_rows += 1
+                            seen_minutes.add(int(stamp.timestamp()) - int(stamp.timestamp()) % 60)
+
+                        if is_today:
+                            coverage = _minute_coverage(from_dt, to_dt, seen_minutes)
+                            coverage_complete = coverage["complete"]
+                            today_coverage[symbol] = {
+                                "token": token,
+                                "expected": coverage["expected"],
+                                "received": coverage["received"],
+                                "missing": coverage["missing"],
+                                "missing_first": coverage["missing_first"],
+                                "complete": coverage["complete"],
+                            }
 
                         # A 200/status=true response with no usable candles is NOT
                         # proof that today's symbol history was retrieved.
@@ -287,7 +327,7 @@ class AngelOneFeed:
                             break
 
                 if success:
-                    if is_today:
+                    if is_today and coverage_complete:
                         today_done.add(token)
                     if window_index == len(windows) - 1:
                         completed_all.add(token)
@@ -303,6 +343,8 @@ class AngelOneFeed:
                     history_state="backfilling",
                     history_today_symbols=len(today_done),
                     history_symbols=len(today_done),
+                    history_coverage=today_coverage,
+                    history_coverage_complete=len(today_done),
                     history_total_symbols_completed=len(completed_all),
                     history_candles=total,
                     history_requests_completed=done_requests,
@@ -310,10 +352,13 @@ class AngelOneFeed:
                 )
 
         self.state.update(
-            history_state="ready" if not errors else ("partial" if today_done else "error"),
+            history_state=("ready" if not errors and len(today_done) == len(items) else ("partial" if today_coverage or today_done else "error")),
             history_completed_at=datetime.now(ist).isoformat(),
             history_symbols=len(today_done),
             history_today_symbols=len(today_done),
+            history_coverage=today_coverage,
+            history_coverage_complete=len(today_done),
+            history_coverage_incomplete=sum(1 for item in today_coverage.values() if not item["complete"]),
             history_total_symbols_completed=len(completed_all - failed_symbols),
             history_candles=total,
             history_requests_completed=done_requests,
