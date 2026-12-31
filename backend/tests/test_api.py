@@ -23,3 +23,10 @@ def test_config_exposes_automatic_instrument_mapping_without_manual_tokens():
     assert "stock_tokens" in config
     assert "universe_source" in config
     assert config["timezone"] == "Asia/Kolkata"
+
+
+def test_feed_does_not_report_live_before_fresh_price_ticks():
+    response = client.get("/api/v1/feed/status")
+    assert response.status_code == 200
+    state = response.json()["state"]
+    assert state["connected"] is False
