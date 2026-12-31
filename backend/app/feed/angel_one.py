@@ -265,22 +265,22 @@ class AngelOneFeed:
                             # denial. Repeating it cannot repair the response and
                             # risks extending the provider-side block.
                             errors.append({
-                                    "symbol": symbol, "token": token,
-                                    "from": first.isoformat(), "to": last.isoformat(),
-                                    "error": last_error,
-                                })
-                                self.state.update(
-                                    history_state="blocked",
-                                    history_retry_count=attempt,
-                                    history_last_error=last_error,
-                                    history_retry_seconds=0,
-                                    history_today_symbols=len(today_done),
-                                    history_symbols=len(today_done),
-                                    history_total_symbols_completed=len(completed_all),
-                                    history_candles=total,
-                                    history_requests_completed=done_requests,
-                                    history_errors=errors,
-                                    history_blocked_reason="Historical endpoint rejected the request after three controlled attempts; backfill stopped to protect the account request budget.",
+                                "symbol": symbol, "token": token,
+                                "from": first.isoformat(), "to": last.isoformat(),
+                                "error": last_error,
+                            })
+                            self.state.update(
+                                history_state="blocked",
+                                history_retry_count=attempt,
+                                history_last_error=last_error,
+                                history_retry_seconds=0,
+                                history_today_symbols=len(today_done),
+                                history_symbols=len(today_done),
+                                history_total_symbols_completed=len(completed_all),
+                                history_candles=total,
+                                history_requests_completed=done_requests,
+                                history_errors=errors,
+                                history_blocked_reason="Historical endpoint returned an explicit access-rate denial; stopped immediately without retrying.",
                             )
                             return
                         if attempt >= 2:
