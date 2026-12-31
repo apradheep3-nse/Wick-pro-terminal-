@@ -1,8 +1,9 @@
 """Angel One SmartAPI WebSocket adapter with automatic scrip-master discovery."""
-import os, threading, time
+import os, threading, time, logging
 from datetime import datetime, time as clock_time
 from zoneinfo import ZoneInfo
 from app.feed.instrument_master import resolve_instruments
+from logzero import logger as smartapi_logger
 
 class AngelOneFeed:
     def __init__(self,on_tick,on_candle=None):
@@ -69,11 +70,23 @@ class AngelOneFeed:
                         # instrument scoped. Stop immediately instead of issuing
                         # 53 identical failing requests.
                         if "AG8004" in detail.upper() or "INVALID API KEY" in detail.upper():
-                            self.state.update(history_state="error",history_blocked_reason=detail,
-                                              history_symbols=0,history_candles=0,
-                                              history_errors=[{"symbol":item.get("symbol","unknown"),
-                                                               "token":str(item.get("token","")),
-                                                               "error":detail}])
+                            safe_detail = (
+                                "AG8004 Invalid API Key: Angel One rejected this key for the "
+                                "Historical Data endpoint. Login and WebSocket can still work "
+                                "because endpoint access is checked separately. Verify the active "
+                                "SmartAPI app/key in the Angel One portal or ask SmartAPI support "
+                                "to check data-endpoint access. Retrying other symbols will not help."
+                            )
+                            self.state.update(
+                                history_state="error",
+                                history_blocked_reason=safe_detail,
+                                history_error_code="AG8004",
+                                history_error_class="angel_one_data_endpoint_key_rejection",
+                                history_next_action="Check SmartAPI app/key status for Historical Data access with Angel One support.",
+                                history_symbols=0,
+                                history_candles=0,
+                                history_errors=[{"symbol": item.get("symbol", "unknown"), "error": safe_detail}]
+                            )
                             return
                         raise RuntimeError(detail)
                     rows=response.get("data") or []
@@ -113,6 +126,9 @@ class AngelOneFeed:
             import pyotp
             from SmartApi import SmartConnect
             from SmartApi.smartWebSocketV2 import SmartWebSocketV2
+            # SmartAPI logs request headers on failed calls, including X-PrivateKey.
+            # Suppress credential-bearing SDK logs; sanitized status remains available.
+            smartapi_logger.setLevel(logging.CRITICAL)
             self.state["instrument_master"]="downloading"
             self.instruments=resolve_instruments()
             self.state.update(instrument_master="loaded",subscriptions=sum(len(x["tokens"]) for x in self.instruments["token_list"]),stock_count=self.instruments["stock_count"],universe_source=self.instruments["universe_source"],missing_stocks=self.instruments["missing_stocks"],resolved_at=self.instruments["resolved_at"],instruments={"nifty":self.instruments["nifty"],"futures":self.instruments["futures"],"sensex":self.instruments["sensex"]})
