@@ -1,12 +1,12 @@
-# WICK PRO — BASELINE TEST INPUT (LOCKED 91.6)
+# WICK PRO — SEPARATE TEST INPUT (91.6)
 
-Use this exact input for the first reproduction run. This is a configuration template, not a claim that a backtest has already run.
+Use this exact input for a separate 91.6 test run. It is not the global application default and is not a claim that a backtest has already run.
 
 ## Run configuration
 
 strategy_name: "NIFTY 5 Independent Accumulation Zones + 57 Pts S/R"
 strategy_source: "Original user-provided Pine Script and matching backend source"
-baseline_version: "WICK-BASELINE-91.6"
+baseline_version: "WICK-TEST-91.6"
 lower_wick_threshold: 91.6
 gap_activation_threshold: 0
 session_timezone: "Asia/Kolkata"
@@ -41,7 +41,7 @@ Do not assume a file exists. Inventory provided files and explicitly list missin
 
 1. Verify source and map all five independent zones.
 2. Audit NIFTY and NIFTY Futures 1-minute data quality and coverage.
-3. Reproduce the 91.6 baseline exactly with no parameter optimization.
+3. Reproduce this separate 91.6 test configuration exactly with no parameter optimization.
 4. Compare computed zone activation timestamps, zone high/low, accumulated values and session resets against source/tests.
 5. Produce baseline trades using SL 15, TP 30 and EOD 15:25 only where the original strategy defines an entry; do not invent an entry rule.
 6. Report gross and net results, sample sizes, costs, uncertainty and data limitations.
@@ -52,7 +52,7 @@ Do not assume a file exists. Inventory provided files and explicitly list missin
 - Formula/source parity report.
 - Data inventory and quality report.
 - Session-by-session zone ledger.
-- Exact 91.6 baseline result card.
+- Exact 91.6 test-run result card.
 - Trade log, if an executable entry/exit rule is established.
 - Unresolved discrepancies and missing data.
 - Run manifest with source commit, data hashes, config, code version and random seed.
