@@ -54,93 +54,98 @@ class AngelOneFeed:
         return smart.getCandleData(dict(params))
 
     def _backfill_today(self, smart):
-        """Recover the full current NSE session, even when service starts before 09:15."""
+        """Fetch six months in <=30-day windows when durable storage is configured."""
+        from datetime import timedelta
         ist=ZoneInfo("Asia/Kolkata")
-        while True:
-            now=datetime.now(ist)
-            start=now.replace(hour=9,minute=15,second=0,microsecond=0)
-            if now.time()>=clock_time(9,15):
-                break
-            self.state.update(history_state="waiting_for_market",history_symbols=0,history_candles=0)
-            time.sleep(20)
-        end=datetime.now(ist).replace(second=0,microsecond=0)
+        now=datetime.now(ist).replace(second=0,microsecond=0)
+        open_time=now.replace(hour=9,minute=15,second=0,microsecond=0)
+        if now < open_time:
+            end_date=now.date()-timedelta(days=1)
+            end_clock=clock_time(15,30)
+        else:
+            end_date=now.date()
+            end_clock=now.time().replace(tzinfo=None)
+        durable=bool(getattr(self.on_candle,"persistent",False))
+        start_date=end_date-timedelta(days=182) if durable else end_date
+        # Fetch one NSE session per request. Although the published interval
+        # window permits up to 30 days, daily requests keep each 1m response
+        # below a full session's 375 bars and make gaps easy to retry exactly.
+        windows=[]
+        cursor=start_date
+        while cursor<=end_date:
+            if cursor.weekday()<5:
+                windows.append((cursor,cursor))
+            cursor+=timedelta(days=1)
+        items=[x for x in [self.instruments["nifty"],*self.instruments["stocks"].values(),
+                           self.instruments["futures"],self.instruments["sensex"]] if x and x.get("token")]
         self.state.update(history_state="backfilling",history_started_at=datetime.now(ist).isoformat(),
-                           history_expected_symbols=0,history_symbols=0,history_candles=0,history_errors=[])
-        items=[]
-        for item in [self.instruments["nifty"],*self.instruments["stocks"].values(),
-                     self.instruments["futures"],self.instruments["sensex"]]:
-            if item and item.get("token"):
-                items.append(item)
-        self.state["history_expected_symbols"]=len(items)
-        total=0;completed=0;errors=[]
+            history_start_date=start_date.isoformat(),history_end_date=end_date.isoformat(),
+            history_window_days=(end_date-start_date).days+1,
+            history_storage="postgresql" if durable else "memory_only",
+            history_storage_warning=None if durable else
+              "Six-month replay requires DATABASE_URL with reachable PostgreSQL storage; only today's session is loaded.",
+            history_expected_symbols=len(items),history_symbols=0,history_candles=0,
+            history_requests_expected=len(items)*len(windows),history_requests_completed=0,history_errors=[])
+        total=0; done_symbols=0; done_requests=0; errors=[]
         for item in items:
-            last_error=None
-            for attempt in range(3):
-                try:
-                    request_params={
-                        "exchange":item["exchange"],"symboltoken":str(item["token"]),
-                        "interval":"ONE_MINUTE","fromdate":start.strftime("%Y-%m-%d %H:%M"),
-                        "todate":end.strftime("%Y-%m-%d %H:%M")}
-                    response=self._get_historical_candles(smart,request_params)
-                    if not isinstance(response,dict) or not response.get("status"):
-                        message=(response or {}).get("message","historical API returned no success status") if isinstance(response,dict) else "invalid historical API response"
-                        code=(response or {}).get("errorcode","") if isinstance(response,dict) else ""
-                        detail=f"{code} {message}".strip()
-                        # AG8004 / Invalid API Key is account/API-key scoped, not
-                        # instrument scoped. Stop immediately instead of issuing
-                        # 53 identical failing requests.
-                        if "AG8004" in detail.upper() or "INVALID API KEY" in detail.upper():
-                            safe_detail = (
-                                "AG8004 Invalid API Key: Angel One rejected this key for the "
-                                "Historical Data endpoint. Login and WebSocket can still work "
-                                "because endpoint access is checked separately. Verify the active "
-                                "SmartAPI app/key in the Angel One portal or ask SmartAPI support "
-                                "to check data-endpoint access. Retrying other symbols will not help."
-                            )
-                            self.state.update(
-                                history_state="error",
-                                history_blocked_reason=safe_detail,
-                                history_error_code="AG8004",
-                                history_error_class="angel_one_data_endpoint_key_rejection",
-                                history_next_action="Check SmartAPI app/key status for Historical Data access with Angel One support.",
-                                history_symbols=0,
-                                history_candles=0,
-                                history_errors=[{"symbol": item.get("symbol", "unknown"), "error": safe_detail}]
-                            )
-                            return
-                        raise RuntimeError(detail)
-                    rows=response.get("data") or []
-                    for row in rows:
-                        if not isinstance(row,(list,tuple)) or len(row)<5:
-                            continue
-                        stamp=datetime.fromisoformat(str(row[0]).replace("Z","+00:00"))
-                        if stamp.tzinfo is None:
-                            stamp=stamp.replace(tzinfo=ist)
-                        stamp=stamp.astimezone(ist)
-                        if stamp.date()!=start.date() or stamp<start or stamp>end:
-                            continue
-                        candle={"time":int(stamp.timestamp()),"open":float(row[1]),
-                                "high":float(row[2]),"low":float(row[3]),"close":float(row[4])}
-                        if candle["high"]<max(candle["open"],candle["close"],candle["low"]) or candle["low"]>min(candle["open"],candle["close"]):
-                            continue
-                        self.on_candle(str(item["token"]),candle)
-                        total+=1
-                    completed+=1
-                    last_error=None
-                    break
-                except Exception as exc:
-                    last_error=f"{type(exc).__name__}: {str(exc)[:240]}"
-                    if attempt<2:
-                        time.sleep(1.0*(attempt+1))
-            if last_error:
-                errors.append({"symbol":item.get("symbol","unknown"),"token":str(item.get("token","")),
-                               "error":last_error})
-            self.state.update(history_symbols=completed,history_candles=total,history_errors=errors)
-            time.sleep(0.4)
-        self.state.update(history_state="ready" if not errors else ("partial" if completed else "error"),
-                          history_completed_at=datetime.now(ist).isoformat(),history_symbols=completed,
-                          history_candles=total,history_errors=errors)
- 
+            failed=False
+            for first,last in windows:
+                from_dt=datetime.combine(first,clock_time(9,15),tzinfo=ist)
+                to_clock=end_clock if last==end_date else clock_time(15,30)
+                to_dt=datetime.combine(last,to_clock,tzinfo=ist)
+                last_error=None
+                for attempt,wait in enumerate((0,5,10,20)):
+                    if wait: time.sleep(wait)
+                    try:
+                        params={"exchange":item["exchange"],"symboltoken":str(item["token"]),
+                            "interval":"ONE_MINUTE","fromdate":from_dt.strftime("%Y-%m-%d %H:%M"),
+                            "todate":to_dt.strftime("%Y-%m-%d %H:%M")}
+                        response=self._get_historical_candles(smart,params)
+                        if not isinstance(response,dict) or not response.get("status"):
+                            message=(response or {}).get("message","historical API returned no success status") if isinstance(response,dict) else "invalid historical API response"
+                            code=(response or {}).get("errorcode","") if isinstance(response,dict) else ""
+                            detail=f"{code} {message}".strip()
+                            if "AG8004" in detail.upper() or "INVALID API KEY" in detail.upper():
+                                safe="Angel One rejected Historical Data with AG8004 Invalid API Key. Live login/socket can still work; check Historical Data endpoint access with Angel One support."
+                                self.state.update(history_state="error",history_blocked_reason=safe,
+                                    history_error_code="AG8004",history_error_class="angel_one_data_endpoint_key_rejection",
+                                    history_next_action="Check SmartAPI Historical Data endpoint access with Angel One support.",
+                                    history_errors=[{"symbol":item.get("symbol","unknown"),"error":safe}])
+                                return
+                            raise RuntimeError(detail)
+                        for row in response.get("data") or []:
+                            if not isinstance(row,(list,tuple)) or len(row)<5: continue
+                            stamp=datetime.fromisoformat(str(row[0]).replace("Z","+00:00"))
+                            if stamp.tzinfo is None: stamp=stamp.replace(tzinfo=ist)
+                            stamp=stamp.astimezone(ist)
+                            if stamp<from_dt or stamp>to_dt: continue
+                            candle={"time":int(stamp.timestamp()),"open":float(row[1]),"high":float(row[2]),
+                                "low":float(row[3]),"close":float(row[4]),
+                                "volume":int(float(row[5])) if len(row)>5 and row[5] not in (None,"") else None,
+                                "source":"historical"}
+                            if candle["high"]<max(candle["open"],candle["close"],candle["low"]) or candle["low"]>min(candle["open"],candle["close"]): continue
+                            self.on_candle(str(item["token"]),candle); total+=1
+                        last_error=None; done_requests+=1
+                        break
+                    except Exception as exc:
+                        last_error=f"{type(exc).__name__}: {str(exc)[:220]}"
+                        if attempt==3: break
+                if last_error:
+                    failed=True
+                    errors.append({"symbol":item.get("symbol","unknown"),"token":str(item.get("token","")),
+                        "from":first.isoformat(),"to":last.isoformat(),"error":last_error})
+                self.state.update(history_symbols=done_symbols,history_candles=total,
+                    history_requests_completed=done_requests,history_errors=errors)
+                # Conservative pacing: 0.8s/request stays below both 3/sec
+                # and 5,000/hour client-code limits, leaving room for live REST calls.
+                time.sleep(0.8)
+            if not failed: done_symbols+=1
+            self.state.update(history_symbols=done_symbols,history_candles=total,
+                history_requests_completed=done_requests,history_errors=errors)
+        self.state.update(history_state="ready" if not errors else ("partial" if done_symbols else "error"),
+            history_completed_at=datetime.now(ist).isoformat(),history_symbols=done_symbols,
+            history_candles=total,history_requests_completed=done_requests,history_errors=errors)
+
     def _run(self):
         try:
             import pyotp

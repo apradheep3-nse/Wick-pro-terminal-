@@ -10,6 +10,7 @@ import base64, hashlib, json
 from app.engines.strategy import Candle, aggregate_candles, build_zone, direction_state
 from app.engines.breadth import breadth_snapshot
 from app.feed.angel_one import AngelOneFeed
+from app.storage import CandleRepository
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "frontend"
@@ -21,6 +22,8 @@ clients, ticks, latest = set(), deque(maxlen=5000), {}
 candle_store = {}
 feed, event_loop = None, None
 candle_lock = threading.RLock()
+repository = CandleRepository()
+_live_persisted_at = {}
 
 class CandleInput(BaseModel):
     timestamp: str
@@ -47,34 +50,36 @@ class AngelOneSettingsRequest(BaseModel):
 
 
 def _upsert_candle(token: str, candle: dict):
-    """Merge historical and streaming bars by minute; retain chronological order."""
+    """Merge candles by minute, preserve OHLCV, and queue durable persistence."""
     with candle_lock:
         existing=list(candle_store.get(token,[]))
         by_time={int(row["time"]):dict(row) for row in existing}
-        stamp=int(candle["time"])
-        old=by_time.get(stamp)
+        stamp=int(candle["time"]); old=by_time.get(stamp)
         if old:
-            is_live=candle.get("source")=="live"
-            if is_live:
-                merged={"time":stamp,"open":old["open"],"high":max(old["high"],candle["high"]),
-                        "low":min(old["low"],candle["low"]),"close":candle["close"],"source":"live"}
-            else:
-                # Historical OHLC is authoritative for the minute open; preserve
-                # the latest streaming close if live data arrived first.
-                merged={"time":stamp,"open":candle["open"],"high":max(old["high"],candle["high"]),
-                        "low":min(old["low"],candle["low"]),
-                        "close":old["close"] if old.get("source")=="live" else candle["close"],
-                        "source":old.get("source","historical")}
-            candle=merged
+            live=candle.get("source")=="live"
+            candle={"time":stamp,"open":old["open"] if live else candle["open"],
+                "high":max(old["high"],candle["high"]),"low":min(old["low"],candle["low"]),
+                "close":candle["close"] if live or old.get("source")!="live" else old["close"],
+                "volume":candle.get("volume") if candle.get("volume") is not None else old.get("volume"),
+                "day_volume":candle.get("day_volume") if candle.get("day_volume") is not None else old.get("day_volume"),
+                "source":"live" if live or old.get("source")=="live" else "historical"}
         else:
             incoming_source=candle.get("source")
-            candle={k:candle[k] for k in ("time","open","high","low","close")}
+            candle={k:candle.get(k) for k in ("time","open","high","low","close","volume","day_volume")}
             candle["source"]="live" if incoming_source=="live" else "historical"
         by_time[stamp]=candle
         candle_store[token]=deque([by_time[k] for k in sorted(by_time)][-1500:],maxlen=1500)
+    if candle.get("source")!="live":
+        repository.enqueue(token,candle)
+    else:
+        now=time.time()
+        if now-_live_persisted_at.get(token,0)>=5:
+            repository.enqueue(token,candle); _live_persisted_at[token]=now
 
 def ingest_historical_candle(token: str, candle: dict):
     _upsert_candle(token,candle)
+
+ingest_historical_candle.persistent = False
 
 
 def ingest_tick(message: dict):
@@ -90,10 +95,19 @@ def ingest_tick(message: dict):
             minute = stamp - stamp % 60
             bucket = candle_store.get(token,deque())
             previous=next((bar for bar in reversed(bucket) if bar["time"]==minute),None)
+            qty=message.get("last_traded_quantity",message.get("last_traded_qty"))
+            day_volume=message.get("volume_trade_for_the_day",message.get("volumeTradedToday"))
+            incremental=int(float(qty)) if qty not in (None,"") else None
+            cumulative=int(float(day_volume)) if day_volume not in (None,"") else None
             if previous:
-                bar={"time":minute,"open":previous["open"],"high":max(previous["high"],price),"low":min(previous["low"],price),"close":price,"source":"live"}
+                prior=previous.get("volume")
+                minute_volume=(prior+incremental) if incremental is not None and prior is not None else (incremental if incremental is not None else prior)
+                bar={"time":minute,"open":previous["open"],"high":max(previous["high"],price),
+                    "low":min(previous["low"],price),"close":price,"volume":minute_volume,
+                    "day_volume":cumulative if cumulative is not None else previous.get("day_volume"),"source":"live"}
             else:
-                bar={"time":minute,"open":price,"high":price,"low":price,"close":price,"source":"live"}
+                bar={"time":minute,"open":price,"high":price,"low":price,"close":price,
+                    "volume":incremental,"day_volume":cumulative,"source":"live"}
             _upsert_candle(token,bar)
             quote = {"token":token,"last":price,"time":stamp,"received_at":datetime.now(timezone.utc).isoformat()}
             latest[token] = quote
@@ -115,6 +129,8 @@ async def broadcast(payload):
 async def startup():
     global feed,event_loop
     event_loop = asyncio.get_running_loop()
+    repository.initialize()
+    ingest_historical_candle.persistent=repository.ready
     feed = AngelOneFeed(ingest_tick,ingest_historical_candle)
 
 
@@ -145,6 +161,8 @@ def save_angel_one_settings(request: AngelOneSettingsRequest):
         raise HTTPException(status_code=422, detail="Enter all four Angel One credentials.")
     for key,value in payload.items():
         os.environ[key] = value
+    repository.initialize()
+    ingest_historical_candle.persistent=repository.ready
     feed = AngelOneFeed(ingest_tick,ingest_historical_candle)
     feed.start()
     return {"configured":True, "started":True, "credential_store":"memory_only",
@@ -194,10 +212,15 @@ def market_latest():
     return {"quotes":list(latest.values()),"as_of":datetime.now(timezone.utc).isoformat()}
 
 @app.get("/api/v1/market/candles")
-def market_candles(token: str):
+def market_candles(token: str, from_time: int | None = None, to_time: int | None = None, limit: int = 100000):
+    if from_time is not None or to_time is not None:
+        rows=repository.read(token,from_time,to_time,min(max(int(limit),1),300000))
+        if rows is None:
+            raise HTTPException(status_code=503,detail="Durable six-month history is unavailable; configure a reachable PostgreSQL DATABASE_URL.")
+        return {"token":token,"candles":rows,"count":len(rows),"source":"postgresql_history"}
     with candle_lock:
         rows=list(candle_store.get(token,[]))
-    return {"token":token,"candles":rows,"count":len(rows),"source":"historical_plus_live" if rows else "no_data"}
+    return {"token":token,"candles":rows,"count":len(rows),"source":"recent_memory_cache" if rows else "no_data"}
 
 @app.get("/api/v1/market/history-status")
 def market_history_status():
@@ -208,7 +231,7 @@ def market_history_status():
             "candles_loaded":state.get("history_candles",0),
             "started_at":state.get("history_started_at"),
             "errors":state.get("history_errors",[]),
-            "completed_at":state.get("history_completed_at")}
+            "completed_at":state.get("history_completed_at"),"start_date":state.get("history_start_date"),"end_date":state.get("history_end_date"),"window_days":state.get("history_window_days"),"requests_completed":state.get("history_requests_completed",0),"requests_expected":state.get("history_requests_expected",0),"storage":repository.status(),"storage_warning":state.get("history_storage_warning")}
 
 @app.post("/api/v1/calculate/zone")
 def calculate_zone(request: ZoneRequest):
