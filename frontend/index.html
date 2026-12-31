@@ -36,7 +36,7 @@
 <label class="muted">PIN<input id="angelPin" type="password" autocomplete="off" placeholder="Trading account PIN" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <label class="muted">TOTP secret<input id="angelTotpSecret" type="password" autocomplete="off" placeholder="Authenticator TOTP secret" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <button id="saveAngelSettings" style="width:100%">Connect Angel One · Load 09:15 chart</button>
-<div class="sub" id="angelSettingsNote">Enter all four Angel One credentials and connect. Credentials stay only in running service memory; after a service restart, submit them again.</div>
+<div class="sub" id="angelSettingsNote">Enter credentials once. They are encrypted in this browser on this device and restored automatically after service restarts. Keep this browser's site data.</div>
 </div></div>
 <div class="panel box"><div class="panelhead">RESEARCH & CONTROL</div><div class="metric"><span class="muted">Historical replay</span><span class="tag">Not implemented</span></div><div class="metric"><span class="muted">Threshold experiment</span><span class="tag">Configurable API</span></div><div class="metric"><span class="muted">AI self-repair</span><span class="tag">Not enabled yet</span></div><div class="metric"><span class="muted">Deployment checks</span><span class="tag">GitHub CI</span></div></div>
 </section></main>
@@ -73,27 +73,79 @@ async function calculateZone(){
 }
 document.getElementById('calculateZone').addEventListener('click',calculateZone);
 
+const ANGEL_VAULT_DB='wickdesk-local-vault',ANGEL_VAULT_STORE='keys',ANGEL_VAULT_RECORD='angel-one-key',ANGEL_VAULT_DATA='wickdesk.angel.credentials.v1';
+let angelCredentialsCache=null,angelReconnectBusy=false;
+function openAngelVault(){
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open(ANGEL_VAULT_DB,1);
+  request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains(ANGEL_VAULT_STORE))request.result.createObjectStore(ANGEL_VAULT_STORE)};
+  request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+ });
+}
+async function getAngelVaultKey(){
+ const db=await openAngelVault();
+ let key=await new Promise((resolve,reject)=>{const request=db.transaction(ANGEL_VAULT_STORE,'readonly').objectStore(ANGEL_VAULT_STORE).get(ANGEL_VAULT_RECORD);request.onsuccess=()=>resolve(request.result||null);request.onerror=()=>reject(request.error)});
+ if(!key){
+  key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  await new Promise((resolve,reject)=>{const tx=db.transaction(ANGEL_VAULT_STORE,'readwrite');tx.objectStore(ANGEL_VAULT_STORE).put(key,ANGEL_VAULT_RECORD);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});
+ }
+ db.close();return key;
+}
+async function saveAngelCredentialsLocally(payload){
+ const key=await getAngelVaultKey(),iv=crypto.getRandomValues(new Uint8Array(12));
+ const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(payload)));
+ localStorage.setItem(ANGEL_VAULT_DATA,JSON.stringify({iv:Array.from(iv),data:Array.from(new Uint8Array(encrypted))}));
+}
+async function loadAngelCredentialsLocally(){
+ const stored=localStorage.getItem(ANGEL_VAULT_DATA);if(!stored)return null;
+ const record=JSON.parse(stored),key=await getAngelVaultKey();
+ const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(record.iv)},key,new Uint8Array(record.data));
+ return JSON.parse(new TextDecoder().decode(plain));
+}
+async function connectAngelCredentials(payload,silent=false){
+ const button=document.getElementById('saveAngelSettings'),note=document.getElementById('angelSettingsNote');
+ if(!silent){button.disabled=true;note.textContent='Connecting with your saved Angel One settings…'}
+ try{
+  const response=await fetch('/api/v1/settings/angel-one',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const result=await response.json();
+  if(!response.ok){const detail=result.detail;let message;if(Array.isArray(detail)){message=detail.map(item=>{const where=Array.isArray(item.loc)?item.loc.filter(x=>x!=='body').join('.'):'input';return where+': '+(item.msg||JSON.stringify(item))}).join(' | ')}else if(detail&&typeof detail==='object'){message=detail.message||detail.msg||JSON.stringify(detail)}else{message=detail||result.message||'Connection setup failed'}throw new Error(message)}
+  angelCredentialsCache=payload;
+  try{await saveAngelCredentialsLocally(payload)}catch(storageError){note.textContent='Connected, but this browser could not save encrypted credentials. Keep this page open.'}
+  if(!silent)note.textContent='Connected. Encrypted credentials saved in this browser for future restarts.';
+  setTimeout(refresh,1500);setTimeout(refreshAngelSettings,2000);return true;
+ }catch(error){if(!silent)note.textContent='Could not connect: '+error.message;else note.textContent='Automatic reconnect failed: '+error.message;return false}
+ finally{if(!silent)button.disabled=false}
+}
 async function refreshAngelSettings(){
  try{
   const state=await fetch('/api/v1/settings/status').then(r=>r.json());
-  const configured=state.configured?'credentials loaded in service memory':'credentials not entered';const auth=state.auth_state||'not_started';const err=state.last_error?' · '+state.last_error:'';document.getElementById('angelSettingsStatus').textContent=configured+' · Angel One auth '+auth+' · feed '+state.feed_state+err;
+  const configured=state.configured?'credentials loaded in service memory':'service needs credentials';const auth=state.auth_state||'not_started';const err=state.last_error?' · '+state.last_error:'';document.getElementById('angelSettingsStatus').textContent=configured+' · Angel One auth '+auth+' · feed '+state.feed_state+err;
+  if(!state.configured&&angelCredentialsCache&&!angelReconnectBusy){
+   angelReconnectBusy=true;try{await connectAngelCredentials(angelCredentialsCache,true)}finally{angelReconnectBusy=false}
+  }
  }catch(e){document.getElementById('angelSettingsStatus').textContent='Settings status unavailable'}
 }
 async function saveAngelSettings(){
- const button=document.getElementById('saveAngelSettings'),note=document.getElementById('angelSettingsNote');
  const payload={api_key:document.getElementById('angelApiKey').value,client_code:document.getElementById('angelClientCode').value,pin:document.getElementById('angelPin').value,totp_secret:document.getElementById('angelTotpSecret').value};
- if(Object.values(payload).some(v=>!v.trim())){note.textContent='Enter all four Angel One credentials before connecting.';return}
- button.disabled=true;note.textContent='Sending credentials securely to the backend…';
- try{
-  const response=await fetch('/api/v1/settings/angel-one',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  const result=await response.json();if(!response.ok){const detail=result.detail;let message;if(Array.isArray(detail)){message=detail.map(item=>{const where=Array.isArray(item.loc)?item.loc.filter(x=>x!=='body').join('.'):'input';return where+': '+(item.msg||JSON.stringify(item))}).join(' | ')}else if(detail&&typeof detail==='object'){message=detail.message||detail.msg||JSON.stringify(detail)}else{message=detail||result.message||'Connection setup failed'}throw new Error(message)}
-  
-  note.textContent=result.message;await refreshAngelSettings();setTimeout(refresh,1500);
- }catch(error){note.textContent='Could not save settings: '+error.message}
- finally{button.disabled=false}
+ if(Object.values(payload).some(v=>!v.trim())){document.getElementById('angelSettingsNote').textContent='Enter all four credentials once; they will be encrypted in this browser.';return}
+ await connectAngelCredentials(payload,false);
 }
 document.getElementById('saveAngelSettings').addEventListener('click',saveAngelSettings);
-refreshAngelSettings();
+async function initializeAngelVault(){
+ try{
+  angelCredentialsCache=await loadAngelCredentialsLocally();
+  if(angelCredentialsCache){
+   document.getElementById('angelApiKey').value=angelCredentialsCache.api_key||'';
+   document.getElementById('angelClientCode').value=angelCredentialsCache.client_code||'';
+   document.getElementById('angelPin').value=angelCredentialsCache.pin||'';
+   document.getElementById('angelTotpSecret').value=angelCredentialsCache.totp_secret||'';
+   document.getElementById('angelSettingsNote').textContent='Encrypted credentials found in this browser. Wick Desk will reconnect automatically after service restarts.';
+  }
+ }catch(error){angelCredentialsCache=null;document.getElementById('angelSettingsNote').textContent='Saved browser credentials could not be unlocked. You may need to enter them again.'}
+ await refreshAngelSettings();
+}
+initializeAngelVault();
+setInterval(refreshAngelSettings,15000);
 document.getElementById('refresh').onclick=refresh;refresh();connect();setInterval(refresh,5000);
 </script><script>
 (function(){
