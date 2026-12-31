@@ -103,10 +103,10 @@ class BreadthRequest(BaseModel):
 
 class AngelOneSettingsRequest(BaseModel):
     settings_password: str = Field(min_length=12, max_length=256)
-    api_key: str = Field(min_length=1, max_length=256)
-    client_code: str = Field(min_length=1, max_length=128)
-    pin: str = Field(min_length=1, max_length=128)
-    totp_secret: str = Field(min_length=1, max_length=256)
+    api_key: str | None = Field(default=None, max_length=256)
+    client_code: str | None = Field(default=None, max_length=128)
+    pin: str | None = Field(default=None, max_length=128)
+    totp_secret: str | None = Field(default=None, max_length=256)
 
 
 
@@ -229,12 +229,25 @@ def save_angel_one_settings(request: AngelOneSettingsRequest):
     global feed
     # Persist encrypted credentials before starting the feed. Never silently fall back
     # to process memory: Render Free restarts and redeploys discard in-memory state.
-    payload = {
-        "ANGEL_API_KEY": request.api_key.strip(),
-        "ANGEL_CLIENT_CODE": request.client_code.strip(),
-        "ANGEL_PIN": request.pin.strip(),
-        "ANGEL_TOTP_SECRET": request.totp_secret.strip(),
+    # Allow a targeted credential correction (for example, API key only)
+    # without making the user re-enter PIN/TOTP or changing the Neon store.
+    payload = {}
+    submitted = {
+        "ANGEL_API_KEY": request.api_key,
+        "ANGEL_CLIENT_CODE": request.client_code,
+        "ANGEL_PIN": request.pin,
+        "ANGEL_TOTP_SECRET": request.totp_secret,
     }
+    for key, value in submitted.items():
+        if value and value.strip():
+            payload[key] = value.strip()
+        elif os.getenv(key):
+            payload[key] = os.environ[key]
+    if set(payload) != set(submitted):
+        raise HTTPException(status_code=422, detail="Enter the missing Angel One credentials. For an existing setup, you can update only the API key and leave the other credential fields blank.")
+    api_key_value = payload["ANGEL_API_KEY"].lower()
+    if "credentials are encrypted in neon" in api_key_value or "after the first save" in api_key_value:
+        raise HTTPException(status_code=422, detail="The API Key field contains the Neon help message, not an Angel One SmartAPI key. Enter the API key from your existing SmartAPI app.")
     try:
         _save_credentials(payload)
     except Exception as exc:
