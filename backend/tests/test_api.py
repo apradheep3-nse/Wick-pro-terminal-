@@ -14,3 +14,12 @@ def test_zone_api_accepts_independent_threshold():
     })
     assert response.status_code == 200
     assert response.json()["formation_time"] == "09:15"
+
+
+def test_config_exposes_automatic_instrument_mapping_without_manual_tokens():
+    response = client.get("/api/v1/config")
+    assert response.status_code == 200
+    config = response.json()
+    assert "stock_tokens" in config
+    assert "universe_source" in config
+    assert config["timezone"] == "Asia/Kolkata"
