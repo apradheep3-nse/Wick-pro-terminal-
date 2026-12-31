@@ -7,7 +7,7 @@ class AngelOneFeed:
         self.on_tick=on_tick
         self.thread=None
         self.instruments=None
-        self.state={"provider":"angel_one","configured":False,"connected":False,"subscriptions":0,"last_message_at":None,"last_error":None,"instrument_master":"not loaded","stock_count":0}
+        self.state={"provider":"angel_one","configured":False,"socket_open":False,"connected":False,"subscriptions":0,"last_message_at":None,"last_error":None,"instrument_master":"not loaded","stock_count":0}
 
     def start(self):
         keys=["ANGEL_API_KEY","ANGEL_CLIENT_CODE","ANGEL_PIN","ANGEL_TOTP_SECRET"]
@@ -34,15 +34,15 @@ class AngelOneFeed:
                 raise RuntimeError("Angel One authentication failed; verify SmartAPI access and credentials.")
             ws=SmartWebSocketV2(session["data"]["jwtToken"],api_key,client,smart.getfeedToken())
             def opened(_):
-                self.state.update(connected=True,last_error=None)
+                self.state.update(socket_open=True,connected=False,last_error=None)
                 ws.subscribe("wickdesk-live",3,self.instruments["token_list"])
             def received(_,message):
-                self.state.update(connected=True,last_message_at=time.time())
-                if isinstance(message,dict): self.on_tick(message)
+                if isinstance(message,dict) and self.on_tick(message):
+                    self.state.update(connected=True,last_message_at=time.time())
             def failed(_,error):
-                self.state.update(connected=False,last_error=str(error))
+                self.state.update(socket_open=False,connected=False,last_error=str(error))
             def closed(_):
-                self.state["connected"]=False
+                self.state.update(socket_open=False,connected=False)
             ws.on_open,ws.on_data,ws.on_error,ws.on_close=opened,received,failed,closed
             ws.connect()
         except Exception as exc:
