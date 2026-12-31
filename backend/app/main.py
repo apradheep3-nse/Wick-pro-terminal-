@@ -6,6 +6,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+import base64, hashlib, json
 from app.engines.strategy import Candle, aggregate_candles, build_zone, direction_state
 from app.engines.breadth import breadth_snapshot
 from app.feed.angel_one import AngelOneFeed
@@ -16,6 +17,56 @@ app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
 clients, ticks, latest = set(), deque(maxlen=5000), {}
 candle_store = {}
 feed, event_loop = None, None
+
+def _credential_cipher():
+    from cryptography.fernet import Fernet
+    password = os.getenv("WICKDESK_SETTINGS_PASSWORD", "")
+    if len(password) < 12:
+        raise RuntimeError("WICKDESK_SETTINGS_PASSWORD is not configured.")
+    # Stable key derivation: the same server settings password decrypts credentials
+    # after redeploys; the derived key is never stored in the database.
+    salt = b"wickdesk-angel-one-credentials-v1"
+    key = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600000, dklen=32)
+    return Fernet(base64.urlsafe_b64encode(key))
+
+def _db_connect():
+    url = os.getenv("DATABASE_URL", "")
+    if not url:
+        raise RuntimeError("DATABASE_URL is not configured; refusing volatile credential storage.")
+    import psycopg
+    return psycopg.connect(url, connect_timeout=10)
+
+def _init_credential_store():
+    with _db_connect() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS wickdesk_private_settings (
+                setting_id SMALLINT PRIMARY KEY CHECK (setting_id = 1),
+                encrypted_payload TEXT NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+
+def _load_saved_credentials():
+    with _db_connect() as conn:
+        row = conn.execute(
+            "SELECT encrypted_payload FROM wickdesk_private_settings WHERE setting_id=1"
+        ).fetchone()
+    if not row:
+        return False
+    payload = json.loads(_credential_cipher().decrypt(row[0].encode()).decode())
+    for key, value in payload.items():
+        os.environ[key] = value
+    return True
+
+def _save_credentials(payload):
+    encrypted = _credential_cipher().encrypt(json.dumps(payload).encode()).decode()
+    with _db_connect() as conn:
+        conn.execute("""
+            INSERT INTO wickdesk_private_settings(setting_id, encrypted_payload, updated_at)
+            VALUES (1, %s, NOW())
+            ON CONFLICT(setting_id) DO UPDATE
+            SET encrypted_payload=EXCLUDED.encrypted_payload, updated_at=NOW()
+        """, (encrypted,))
 
 class CandleInput(BaseModel):
     timestamp: str
@@ -82,13 +133,22 @@ async def startup():
     global feed,event_loop
     event_loop = asyncio.get_running_loop()
     feed = AngelOneFeed(ingest_tick)
-    if os.getenv("ANGEL_API_KEY"): feed.start()
+    try:
+        _init_credential_store()
+        restored = _load_saved_credentials()
+        if restored:
+            feed.start()
+    except Exception as exc:
+        feed.state["last_error"] = f"Credential store unavailable: {type(exc).__name__}: {exc}"
+        feed.state["credential_store"] = "unavailable"
 
 @app.get("/api/v1/settings/status")
 def settings_status():
     keys = ["ANGEL_API_KEY", "ANGEL_CLIENT_CODE", "ANGEL_PIN", "ANGEL_TOTP_SECRET"]
     configured = all(bool(os.getenv(key)) for key in keys)
+    store = "configured" if os.getenv("DATABASE_URL") else "not_configured"
     return {"provider": "angel_one", "configured": configured,
+            "credential_store": store,
             "connected": bool(feed and feed.state.get("connected")),
             "instrument_master": feed.state.get("instrument_master") if feed else "not loaded"}
 
@@ -99,14 +159,23 @@ def save_angel_one_settings(request: AngelOneSettingsRequest):
     if len(expected) < 12 or not hmac.compare_digest(request.settings_password, expected):
         raise HTTPException(status_code=401, detail="Settings password is incorrect or not configured on the server.")
     global feed
-    # Credentials are held server-side only; never returned to the browser or written to logs.
-    os.environ["ANGEL_API_KEY"] = request.api_key.strip()
-    os.environ["ANGEL_CLIENT_CODE"] = request.client_code.strip()
-    os.environ["ANGEL_PIN"] = request.pin.strip()
-    os.environ["ANGEL_TOTP_SECRET"] = request.totp_secret.strip()
+    # Persist encrypted credentials before starting the feed. Never silently fall back
+    # to process memory: Render Free restarts and redeploys discard in-memory state.
+    payload = {
+        "ANGEL_API_KEY": request.api_key.strip(),
+        "ANGEL_CLIENT_CODE": request.client_code.strip(),
+        "ANGEL_PIN": request.pin.strip(),
+        "ANGEL_TOTP_SECRET": request.totp_secret.strip(),
+    }
+    try:
+        _save_credentials(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Secure credential storage unavailable: {type(exc).__name__}. Configure DATABASE_URL and verify the database connection.")
+    for key, value in payload.items():
+        os.environ[key] = value
     feed = AngelOneFeed(ingest_tick)
     feed.start()
-    return {"saved": True, "message": "Credentials accepted by the server. Checking Angel One authentication and market feed."}
+    return {"saved": True, "persistent": True, "message": "Credentials encrypted and saved to persistent storage. They will be restored after service restarts and redeploys."}
 
 @app.get("/")
 def home():
