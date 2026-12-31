@@ -39,17 +39,29 @@ def _db_connect():
 def _init_credential_store():
     with _db_connect() as conn:
         conn.execute("""
-            CREATE TABLE IF NOT EXISTS wickdesk_private_settings (
+            CREATE TABLE IF NOT EXISTS public.wickdesk_private_settings (
                 setting_id SMALLINT PRIMARY KEY CHECK (setting_id = 1),
                 encrypted_payload TEXT NOT NULL,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
 
+def _credential_store_status():
+    try:
+        with _db_connect() as conn:
+            row = conn.execute(
+                "SELECT updated_at FROM public.wickdesk_private_settings WHERE setting_id=1"
+            ).fetchone()
+        return {"database_reachable": True, "credentials_saved": bool(row),
+                "credentials_updated_at": row[0].isoformat() if row else None}
+    except Exception as exc:
+        return {"database_reachable": False, "credentials_saved": False,
+                "credentials_updated_at": None, "database_error": type(exc).__name__}
+
 def _load_saved_credentials():
     with _db_connect() as conn:
         row = conn.execute(
-            "SELECT encrypted_payload FROM wickdesk_private_settings WHERE setting_id=1"
+            "SELECT encrypted_payload FROM public.wickdesk_private_settings WHERE setting_id=1"
         ).fetchone()
     if not row:
         return False
@@ -62,7 +74,7 @@ def _save_credentials(payload):
     encrypted = _credential_cipher().encrypt(json.dumps(payload).encode()).decode()
     with _db_connect() as conn:
         conn.execute("""
-            INSERT INTO wickdesk_private_settings(setting_id, encrypted_payload, updated_at)
+            INSERT INTO public.wickdesk_private_settings(setting_id, encrypted_payload, updated_at)
             VALUES (1, %s, NOW())
             ON CONFLICT(setting_id) DO UPDATE
             SET encrypted_payload=EXCLUDED.encrypted_payload, updated_at=NOW()
@@ -139,18 +151,38 @@ async def startup():
         if restored:
             feed.start()
     except Exception as exc:
-        feed.state["last_error"] = f"Credential store unavailable: {type(exc).__name__}: {exc}"
+        feed.state["last_error"] = f"Credential store unavailable: {type(exc).__name__}"
         feed.state["credential_store"] = "unavailable"
 
 @app.get("/api/v1/settings/status")
 def settings_status():
     keys = ["ANGEL_API_KEY", "ANGEL_CLIENT_CODE", "ANGEL_PIN", "ANGEL_TOTP_SECRET"]
     configured = all(bool(os.getenv(key)) for key in keys)
-    store = "configured" if os.getenv("DATABASE_URL") else "not_configured"
+    store = _credential_store_status()
+    state = dict(feed.state) if feed else {}
     return {"provider": "angel_one", "configured": configured,
-            "credential_store": store,
-            "connected": bool(feed and feed.state.get("connected")),
-            "instrument_master": feed.state.get("instrument_master") if feed else "not loaded"}
+            "credential_store": "reachable" if store["database_reachable"] else "unavailable",
+            **store, "auth_state": state.get("auth_state", "not_started"),
+            "feed_state": "live" if state.get("connected") else "offline",
+            "last_error": state.get("last_error"),
+            "instrument_master": state.get("instrument_master", "not loaded")}
+
+@app.post("/api/v1/settings/angel-one/reconnect")
+def reconnect_saved_angel_one():
+    global feed
+    try:
+        _init_credential_store()
+        restored = _load_saved_credentials()
+        if not restored:
+            raise HTTPException(status_code=404, detail="No saved Angel One credentials found. Enter them once in Connection Settings.")
+        feed = AngelOneFeed(ingest_tick)
+        feed.start()
+        return {"saved": True, "started": True,
+                "message": "Using the existing encrypted credentials. No API key or TOTP re-entry required."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not restore saved credentials: {type(exc).__name__}. Your saved record has not been deleted.")
 
 @app.post("/api/v1/settings/angel-one")
 def save_angel_one_settings(request: AngelOneSettingsRequest):
@@ -175,7 +207,8 @@ def save_angel_one_settings(request: AngelOneSettingsRequest):
         os.environ[key] = value
     feed = AngelOneFeed(ingest_tick)
     feed.start()
-    return {"saved": True, "persistent": True, "message": "Credentials encrypted and saved to persistent storage. They will be restored after service restarts and redeploys."}
+    return {"saved": True, "persistent": True,
+            "message": "Saved securely to Neon. Angel One login is starting; check connection status below."}
 
 @app.get("/")
 def home():
