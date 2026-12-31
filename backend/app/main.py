@@ -123,7 +123,7 @@ def _upsert_candle(token: str, candle: dict):
         else:
             candle={k:candle[k] for k in ("time","open","high","low","close")}
         by_time[stamp]=candle
-        candle_store[token]=deque((by_time[k] for k in sorted(by_time))[-1500:],maxlen=1500)
+        candle_store[token]=deque([by_time[k] for k in sorted(by_time)][-1500:],maxlen=1500)
 
 def ingest_historical_candle(token: str, candle: dict):
     _upsert_candle(token,candle)
