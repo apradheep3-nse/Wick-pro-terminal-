@@ -67,15 +67,17 @@ class AngelOneFeed:
             end_clock=now.time().replace(tzinfo=None)
         durable=bool(getattr(self.on_candle,"persistent",False))
         start_date=end_date-timedelta(days=182) if durable else end_date
-        # Fetch one NSE session per request. Although the published interval
-        # window permits up to 30 days, daily requests keep each 1m response
-        # below a full session's 375 bars and make gaps easy to retry exactly.
+        # Fetch 14-calendar-day windows (well below SmartAPI's 30-day
+        # maximum). This reduces ~130 requests per symbol to ~14 while
+        # keeping each 1m response to roughly 3,750 candles.
         windows=[]
         cursor=start_date
         while cursor<=end_date:
-            if cursor.weekday()<5:
-                windows.append((cursor,cursor))
-            cursor+=timedelta(days=1)
+            last=min(cursor+timedelta(days=13),end_date)
+            if any((cursor+timedelta(days=offset)).weekday()<5
+                   for offset in range((last-cursor).days+1)):
+                windows.append((cursor,last))
+            cursor=last+timedelta(days=1)
         items=[x for x in [self.instruments["nifty"],*self.instruments["stocks"].values(),
                            self.instruments["futures"],self.instruments["sensex"]] if x and x.get("token")]
         self.state.update(history_state="backfilling",history_started_at=datetime.now(ist).isoformat(),
@@ -94,8 +96,14 @@ class AngelOneFeed:
                 to_clock=end_clock if last==end_date else clock_time(15,30)
                 to_dt=datetime.combine(last,to_clock,tzinfo=ist)
                 last_error=None
-                for attempt,wait in enumerate((0,5,10,20)):
-                    if wait: time.sleep(wait)
+                attempt=0
+                while True:
+                    # Access-rate denials receive an adaptive cooldown and retry
+                    # the exact same date window. Upserts make safe retries idempotent.
+                    wait=min(60*(2**min(attempt-1,4)),900) if attempt else 0
+                    if wait:
+                        self.state.update(history_state="rate_limited",history_retry_seconds=wait)
+                        time.sleep(wait)
                     try:
                         params={"exchange":item["exchange"],"symboltoken":str(item["token"]),
                             "interval":"ONE_MINUTE","fromdate":from_dt.strftime("%Y-%m-%d %H:%M"),
@@ -126,19 +134,25 @@ class AngelOneFeed:
                             if candle["high"]<max(candle["open"],candle["close"],candle["low"]) or candle["low"]>min(candle["open"],candle["close"]): continue
                             self.on_candle(str(item["token"]),candle); total+=1
                         last_error=None; done_requests+=1
+                        self.state.update(history_state="backfilling")
                         break
                     except Exception as exc:
                         last_error=f"{type(exc).__name__}: {str(exc)[:220]}"
-                        if attempt==3: break
+                        lowered=last_error.lower()
+                        if "exceeding access rate" in lowered or "access rate" in lowered or "too many requests" in lowered:
+                            attempt+=1
+                            continue
+                        if attempt>=3: break
+                        attempt+=1
                 if last_error:
                     failed=True
                     errors.append({"symbol":item.get("symbol","unknown"),"token":str(item.get("token","")),
                         "from":first.isoformat(),"to":last.isoformat(),"error":last_error})
                 self.state.update(history_symbols=done_symbols,history_candles=total,
                     history_requests_completed=done_requests,history_errors=errors)
-                # Conservative pacing: 0.8s/request stays below both 3/sec
-                # and 5,000/hour client-code limits, leaving room for live REST calls.
-                time.sleep(0.8)
+                # Leave room for concurrent live REST traffic and stay comfortably
+                # below SmartAPI's published request-rate ceilings.
+                time.sleep(1.2)
             if not failed: done_symbols+=1
             self.state.update(history_symbols=done_symbols,history_candles=total,
                 history_requests_completed=done_requests,history_errors=errors)
