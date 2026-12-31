@@ -38,7 +38,7 @@
 <label class="muted">TOTP secret<input id="angelTotpSecret" type="password" autocomplete="off" placeholder="Authenticator TOTP secret" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <button id="saveAngelSettings" style="width:100%">Save credentials once & connect</button>
 <button id="reconnectAngelSettings" style="width:100%">Reconnect using saved credentials</button>
-<div class="sub" id="angelSettingsNote">Credentials are encrypted in Neon. After the first save, use Reconnect or let the service restore them after a redeploy. Do not generate a new API key or TOTP secret for a normal reconnect.</div>
+<div class="sub" id="angelSettingsNote">Credentials are encrypted in Neon. To correct a saved value, enter only that field (for example, API key) plus the settings password; leave the other credential fields blank. Reconnect does not require re-entry.</div>
 </div></div>
 <div class="panel box"><div class="panelhead">RESEARCH & CONTROL</div><div class="metric"><span class="muted">Historical replay</span><span class="tag">Not implemented</span></div><div class="metric"><span class="muted">Threshold experiment</span><span class="tag">Configurable API</span></div><div class="metric"><span class="muted">AI self-repair</span><span class="tag">Not enabled yet</span></div><div class="metric"><span class="muted">Deployment checks</span><span class="tag">GitHub CI</span></div></div>
 </section></main>
