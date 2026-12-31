@@ -1,9 +1,47 @@
 """Angel One SmartAPI WebSocket adapter with automatic scrip-master discovery."""
-import os, threading, time, logging, socket, ipaddress, requests
-from datetime import datetime, time as clock_time
+import os, json, threading, time, logging, socket, ipaddress, requests
+from datetime import datetime, date, time as clock_time, timedelta
+from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 from app.feed.instrument_master import resolve_instruments
 from logzero import logger as smartapi_logger
+
+# OpenAlgo's Angel adapter uses one shared process-wide history limiter because
+# Angel applies the historical request budget per client code, not per caller.
+_HISTORY_RATE_LOCK = threading.Lock()
+_HISTORY_NEXT_ALLOWED = 0.0
+_HISTORY_MIN_INTERVAL = 0.5  # 2 requests/second, below Angel's documented 3/s.
+
+def _pace_history_request():
+    global _HISTORY_NEXT_ALLOWED
+    with _HISTORY_RATE_LOCK:
+        now = time.monotonic()
+        slot = max(now, _HISTORY_NEXT_ALLOWED)
+        _HISTORY_NEXT_ALLOWED = slot + _HISTORY_MIN_INTERVAL
+    delay = slot - now
+    if delay > 0:
+        time.sleep(delay)
+
+def _penalize_history_stream(seconds):
+    global _HISTORY_NEXT_ALLOWED
+    with _HISTORY_RATE_LOCK:
+        _HISTORY_NEXT_ALLOWED = max(_HISTORY_NEXT_ALLOWED, time.monotonic()) + seconds
+
+def _build_history_windows(start_date, end_date):
+    """Return newest-first windows: today's session first, then <=30-day chunks."""
+    if start_date > end_date:
+        return []
+    windows = []
+    if end_date.weekday() < 5:
+        windows.append((end_date, end_date))
+    cursor = end_date - timedelta(days=1)
+    while cursor >= start_date:
+        first = max(start_date, cursor - timedelta(days=29))
+        if any((first + timedelta(days=offset)).weekday() < 5
+               for offset in range((cursor - first).days + 1)):
+            windows.append((first, cursor))
+        cursor = first - timedelta(days=1)
+    return windows
 
 class AngelOneFeed:
     def __init__(self,on_tick,on_candle=None):
@@ -11,6 +49,7 @@ class AngelOneFeed:
         self.on_candle=on_candle or (lambda token, candle: None)
         self.history_thread=None
         self.thread=None
+        self.history_session=requests.Session()
         self.instruments=None
         self.state={"provider":"angel_one","configured":False,"socket_open":False,"connected":False,"subscriptions":0,"last_message_at":None,"last_error":None,"auth_state":"not_started","instrument_master":"not loaded","stock_count":0}
 
@@ -45,137 +84,237 @@ class AngelOneFeed:
         self.state["rest_network_headers"] = "runtime_ip_configured"
 
     def _get_historical_candles(self, smart, params):
-        """Use the official Angel One SmartAPI SDK historical-data method.
+        """Send the official SmartAPI candle request using the proven adapter pattern.
 
-        This deliberately delegates URL, authentication headers, JSON encoding,
-        and response handling to SmartConnect._request, matching the upstream
-        smartapi-python implementation instead of maintaining a second HTTP client.
+        This mirrors SmartConnect.getCandleData's exact route, JSON body and
+        requestHeaders(), while retaining HTTP status/content-type so a plain-text
+        403 is diagnosed correctly instead of becoming a misleading JSON parse error.
         """
-        return smart.getCandleData(dict(params))
+        headers = smart.requestHeaders()
+        if getattr(smart, "access_token", None):
+            headers["Authorization"] = "Bearer " + smart.access_token
+        route = smart._routes["api.candle.data"]
+        url = urljoin(smart.root, route)
+        response = self.history_session.post(
+            url,
+            data=json.dumps(dict(params)),
+            headers=headers,
+            timeout=smart.timeout,
+            verify=not getattr(smart, "disable_ssl", False),
+            proxies=getattr(smart, "proxies", None) or {},
+        )
+        content_type = response.headers.get("Content-Type", "unknown")
+        try:
+            payload = response.json()
+        except ValueError:
+            body = (response.text or "")[:240]
+            raise RuntimeError(
+                f"Historical HTTP {response.status_code} [{content_type}]: {body}"
+            )
+        if not isinstance(payload, dict):
+            raise RuntimeError(
+                f"Historical HTTP {response.status_code} [{content_type}]: non-object JSON response"
+            )
+        if response.status_code >= 400:
+            message = payload.get("message") or payload.get("error") or response.text[:180]
+            raise RuntimeError(f"Historical HTTP {response.status_code}: {message}")
+        payload["_http_status"] = response.status_code
+        payload["_content_type"] = content_type
+        return payload
 
     def _backfill_today(self, smart):
-        """Fetch six months in <=30-day windows when durable storage is configured."""
-        from datetime import timedelta
-        ist=ZoneInfo("Asia/Kolkata")
-        now=datetime.now(ist).replace(second=0,microsecond=0)
-        open_time=now.replace(hour=9,minute=15,second=0,microsecond=0)
+        """Load today's 09:15 session first, then six-month history in <=30-day chunks."""
+        ist = ZoneInfo("Asia/Kolkata")
+        now = datetime.now(ist).replace(second=0, microsecond=0)
+        open_time = now.replace(hour=9, minute=15, second=0, microsecond=0)
         if now < open_time:
-            end_date=now.date()-timedelta(days=1)
-            end_clock=clock_time(15,30)
+            end_date = now.date() - timedelta(days=1)
+            end_clock = clock_time(15, 30)
         else:
-            end_date=now.date()
-            end_clock=now.time().replace(tzinfo=None)
-        durable=bool(getattr(self.on_candle,"persistent",False))
-        start_date=end_date-timedelta(days=182) if durable else end_date
-        # Fetch 14-calendar-day windows (well below SmartAPI's 30-day
-        # maximum). This reduces ~130 requests per symbol to ~14 while
-        # keeping each 1m response to roughly 3,750 candles.
-        windows=[]
-        cursor=start_date
-        while cursor<=end_date:
-            last=min(cursor+timedelta(days=13),end_date)
-            if any((cursor+timedelta(days=offset)).weekday()<5
-                   for offset in range((last-cursor).days+1)):
-                windows.append((cursor,last))
-            cursor=last+timedelta(days=1)
-        items=[x for x in [self.instruments["nifty"],*self.instruments["stocks"].values(),
-                           self.instruments["futures"],self.instruments["sensex"]] if x and x.get("token")]
-        self.state.update(history_state="backfilling",history_started_at=datetime.now(ist).isoformat(),
-            history_start_date=start_date.isoformat(),history_end_date=end_date.isoformat(),
-            history_window_days=(end_date-start_date).days+1,
+            end_date = now.date()
+            end_clock = min(now.time().replace(tzinfo=None), clock_time(15, 30))
+        while end_date.weekday() >= 5:
+            end_date -= timedelta(days=1)
+
+        durable = bool(getattr(self.on_candle, "persistent", False))
+        start_date = end_date - timedelta(days=182) if durable else end_date
+        windows = _build_history_windows(start_date, end_date)
+        items = [
+            item for item in [
+                self.instruments["nifty"],
+                *self.instruments["stocks"].values(),
+                self.instruments["futures"],
+                self.instruments["sensex"],
+            ] if item and item.get("token")
+        ]
+        expected = len(items) * len(windows)
+        self.state.update(
+            history_state="backfilling",
+            history_started_at=datetime.now(ist).isoformat(),
+            history_start_date=start_date.isoformat(),
+            history_end_date=end_date.isoformat(),
+            history_window_days=(end_date - start_date).days + 1,
+            history_chunk_days=30,
+            history_priority="today_first",
             history_storage="postgresql" if durable else "memory_only",
             history_storage_warning=None if durable else
-              "Six-month replay requires DATABASE_URL with reachable PostgreSQL storage; only today's session is loaded.",
-            history_expected_symbols=len(items),history_symbols=0,history_candles=0,
-            history_requests_expected=len(items)*len(windows),history_requests_completed=0,history_errors=[])
-        total=0; done_symbols=0; done_requests=0; errors=[]
-        for item in items:
-            failed=False
-            for first,last in windows:
-                from_dt=datetime.combine(first,clock_time(9,15),tzinfo=ist)
-                to_clock=end_clock if last==end_date else clock_time(15,30)
-                to_dt=datetime.combine(last,to_clock,tzinfo=ist)
-                last_error=None
-                attempt=0
-                self.state.update(history_current_symbol=item.get("symbol","unknown"),
-                    history_current_from=first.isoformat(),history_current_to=last.isoformat(),
-                    history_retry_count=0,history_last_error=None,history_retry_seconds=0)
-                while True:
-                    # Access-rate denials receive an adaptive cooldown and retry
-                    # the exact same date window. Upserts make safe retries idempotent.
-                    wait=min(60*(2**min(attempt-1,4)),900) if attempt else 0
-                    if wait:
-                        self.state.update(history_state="rate_limited",history_retry_seconds=wait)
-                        time.sleep(wait)
+                "Six-month replay requires reachable PostgreSQL storage; today's session is loaded first.",
+            history_expected_symbols=len(items),
+            history_symbols=0,
+            history_today_symbols=0,
+            history_total_symbols_completed=0,
+            history_candles=0,
+            history_requests_expected=expected,
+            history_requests_completed=0,
+            history_errors=[],
+        )
+
+        total = 0
+        done_requests = 0
+        today_done = set()
+        completed_all = set()
+        failed_symbols = set()
+        errors = []
+
+        for window_index, (first, last) in enumerate(windows):
+            is_today = (first == end_date and last == end_date and window_index == 0)
+            for item in items:
+                symbol = item.get("symbol", "unknown")
+                token = str(item["token"])
+                from_dt = datetime.combine(first, clock_time(9, 15), tzinfo=ist)
+                to_clock = end_clock if is_today else clock_time(15, 30)
+                to_dt = datetime.combine(last, to_clock, tzinfo=ist)
+                params = {
+                    "exchange": item["exchange"],
+                    "symboltoken": token,
+                    "interval": "ONE_MINUTE",
+                    "fromdate": from_dt.strftime("%Y-%m-%d %H:%M"),
+                    "todate": to_dt.strftime("%Y-%m-%d %H:%M"),
+                }
+                self.state.update(
+                    history_current_symbol=symbol,
+                    history_current_from=first.isoformat(),
+                    history_current_to=last.isoformat(),
+                    history_retry_count=0,
+                    history_last_error=None,
+                    history_retry_seconds=0,
+                )
+
+                last_error = None
+                success = False
+                attempt = 0
+                while attempt < 3:
+                    _pace_history_request()
                     try:
-                        params={"exchange":item["exchange"],"symboltoken":str(item["token"]),
-                            "interval":"ONE_MINUTE","fromdate":from_dt.strftime("%Y-%m-%d %H:%M"),
-                            "todate":to_dt.strftime("%Y-%m-%d %H:%M")}
-                        response=self._get_historical_candles(smart,params)
-                        if not isinstance(response,dict) or not response.get("status"):
-                            message=(response or {}).get("message","historical API returned no success status") if isinstance(response,dict) else "invalid historical API response"
-                            code=(response or {}).get("errorcode","") if isinstance(response,dict) else ""
-                            detail=f"{code} {message}".strip()
-                            if "AG8004" in detail.upper() or "INVALID API KEY" in detail.upper():
-                                safe="Angel One rejected Historical Data with AG8004 Invalid API Key. Live login/socket can still work; check Historical Data endpoint access with Angel One support."
-                                self.state.update(history_state="error",history_blocked_reason=safe,
-                                    history_error_code="AG8004",history_error_class="angel_one_data_endpoint_key_rejection",
-                                    history_next_action="Check SmartAPI Historical Data endpoint access with Angel One support.",
-                                    history_errors=[{"symbol":item.get("symbol","unknown"),"error":safe}])
-                                return
-                            raise RuntimeError(detail)
+                        response = self._get_historical_candles(smart, params)
+                        if not response.get("status"):
+                            message = response.get("message", "historical API returned status=false")
+                            code = response.get("errorcode", "")
+                            raise RuntimeError(f"{code} {message}".strip())
+
                         for row in response.get("data") or []:
-                            if not isinstance(row,(list,tuple)) or len(row)<5: continue
-                            stamp=datetime.fromisoformat(str(row[0]).replace("Z","+00:00"))
-                            if stamp.tzinfo is None: stamp=stamp.replace(tzinfo=ist)
-                            stamp=stamp.astimezone(ist)
-                            if stamp<from_dt or stamp>to_dt: continue
-                            candle={"time":int(stamp.timestamp()),"open":float(row[1]),"high":float(row[2]),
-                                "low":float(row[3]),"close":float(row[4]),
-                                "volume":int(float(row[5])) if len(row)>5 and row[5] not in (None,"") else None,
-                                "source":"historical"}
-                            if candle["high"]<max(candle["open"],candle["close"],candle["low"]) or candle["low"]>min(candle["open"],candle["close"]): continue
-                            self.on_candle(str(item["token"]),candle); total+=1
-                        last_error=None; done_requests+=1
-                        self.state.update(history_state="backfilling",history_retry_count=attempt,
-                            history_last_error=None,history_retry_seconds=0)
+                            if not isinstance(row, (list, tuple)) or len(row) < 5:
+                                continue
+                            stamp = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+                            if stamp.tzinfo is None:
+                                stamp = stamp.replace(tzinfo=ist)
+                            stamp = stamp.astimezone(ist)
+                            if stamp < from_dt or stamp > to_dt:
+                                continue
+                            candle = {
+                                "time": int(stamp.timestamp()),
+                                "open": float(row[1]),
+                                "high": float(row[2]),
+                                "low": float(row[3]),
+                                "close": float(row[4]),
+                                "volume": int(float(row[5])) if len(row) > 5 and row[5] not in (None, "") else None,
+                                "source": "historical",
+                            }
+                            if candle["high"] < max(candle["open"], candle["close"], candle["low"]) or candle["low"] > min(candle["open"], candle["close"]):
+                                continue
+                            self.on_candle(token, candle)
+                            total += 1
+
+                        success = True
+                        done_requests += 1
+                        last_error = None
                         break
                     except Exception as exc:
-                        last_error=f"{type(exc).__name__}: {str(exc)[:220]}"
-                        lowered=last_error.lower()
-                        if "exceeding access rate" in lowered or "access rate" in lowered or "too many requests" in lowered:
-                            attempt+=1
-                            if attempt>=3:
-                                last_error=f"Angel One historical endpoint rate-limited this request after {attempt} attempts: {last_error}"
-                                errors.append({"symbol":item.get("symbol","unknown"),"token":str(item.get("token","")),
-                                    "from":first.isoformat(),"to":last.isoformat(),"error":last_error})
-                                self.state.update(history_state="blocked",history_current_symbol=item.get("symbol","unknown"),
-                                    history_current_from=first.isoformat(),history_current_to=last.isoformat(),
-                                    history_retry_count=attempt,history_last_error=last_error,history_retry_seconds=0,
-                                    history_symbols=done_symbols,history_candles=total,
-                                    history_requests_completed=done_requests,history_errors=errors,
-                                    history_blocked_reason="Angel One Historical Data REST endpoint is rejecting requests for access rate. Live WebSocket may remain healthy.")
+                        last_error = f"{type(exc).__name__}: {str(exc)[:240]}"
+                        lowered = last_error.lower()
+                        rate_limited = (
+                            "exceeding access rate" in lowered
+                            or "access rate" in lowered
+                            or "too many requests" in lowered
+                            or "rate limit" in lowered
+                        )
+                        attempt += 1
+                        if rate_limited:
+                            if attempt >= 3:
+                                errors.append({
+                                    "symbol": symbol, "token": token,
+                                    "from": first.isoformat(), "to": last.isoformat(),
+                                    "error": last_error,
+                                })
+                                self.state.update(
+                                    history_state="blocked",
+                                    history_retry_count=attempt,
+                                    history_last_error=last_error,
+                                    history_retry_seconds=0,
+                                    history_today_symbols=len(today_done),
+                                    history_symbols=len(today_done),
+                                    history_total_symbols_completed=len(completed_all),
+                                    history_candles=total,
+                                    history_requests_completed=done_requests,
+                                    history_errors=errors,
+                                    history_blocked_reason="Historical endpoint rejected the request after three controlled attempts; backfill stopped to protect the account request budget.",
+                                )
                                 return
-                            self.state.update(history_state="rate_limited",history_retry_count=attempt,
-                                history_last_error=last_error,history_retry_seconds=min(60*(2**(attempt-1)),900))
+                            backoff = float(2 ** attempt)
+                            _penalize_history_stream(backoff)
+                            self.state.update(
+                                history_state="rate_limited",
+                                history_retry_count=attempt,
+                                history_last_error=last_error,
+                                history_retry_seconds=backoff,
+                            )
                             continue
-                        if attempt>=2: break
-                        attempt+=1
-                if last_error:
-                    failed=True
-                    errors.append({"symbol":item.get("symbol","unknown"),"token":str(item.get("token","")),
-                        "from":first.isoformat(),"to":last.isoformat(),"error":last_error})
-                self.state.update(history_symbols=done_symbols,history_candles=total,
-                    history_requests_completed=done_requests,history_errors=errors)
-                # Leave room for concurrent live REST traffic and stay comfortably
-                # below SmartAPI's published request-rate ceilings.
-                time.sleep(1.2)
-            if not failed: done_symbols+=1
-            self.state.update(history_symbols=done_symbols,history_candles=total,
-                history_requests_completed=done_requests,history_errors=errors)
-        self.state.update(history_state="ready" if not errors else ("partial" if done_symbols else "error"),
-            history_completed_at=datetime.now(ist).isoformat(),history_symbols=done_symbols,
-            history_candles=total,history_requests_completed=done_requests,history_errors=errors)
+                        if attempt >= 2:
+                            break
+
+                if success:
+                    if is_today:
+                        today_done.add(token)
+                    if window_index == len(windows) - 1:
+                        completed_all.add(token)
+                else:
+                    failed_symbols.add(token)
+                    errors.append({
+                        "symbol": symbol, "token": token,
+                        "from": first.isoformat(), "to": last.isoformat(),
+                        "error": last_error or "historical request failed",
+                    })
+
+                self.state.update(
+                    history_state="backfilling",
+                    history_today_symbols=len(today_done),
+                    history_symbols=len(today_done),
+                    history_total_symbols_completed=len(completed_all),
+                    history_candles=total,
+                    history_requests_completed=done_requests,
+                    history_errors=errors,
+                )
+
+        self.state.update(
+            history_state="ready" if not errors else ("partial" if today_done else "error"),
+            history_completed_at=datetime.now(ist).isoformat(),
+            history_symbols=len(today_done),
+            history_today_symbols=len(today_done),
+            history_total_symbols_completed=len(completed_all - failed_symbols),
+            history_candles=total,
+            history_requests_completed=done_requests,
+            history_errors=errors,
+        )
 
     def _run(self):
         try:
