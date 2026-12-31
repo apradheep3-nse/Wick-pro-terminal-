@@ -12,8 +12,11 @@ from app.engines.breadth import breadth_snapshot
 from app.feed.angel_one import AngelOneFeed
 
 ROOT = Path(__file__).resolve().parents[1]
+FRONTEND = ROOT / "frontend"
+if not FRONTEND.exists():
+    FRONTEND = ROOT.parent / "frontend"
 app = FastAPI(title="Wick Desk Quant Terminal", version="1.0.0")
-app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
+app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 clients, ticks, latest = set(), deque(maxlen=5000), {}
 candle_store = {}
 feed, event_loop = None, None
@@ -212,7 +215,7 @@ def save_angel_one_settings(request: AngelOneSettingsRequest):
 
 @app.get("/")
 def home():
-    return FileResponse(ROOT / "frontend" / "index.html")
+    return FileResponse(FRONTEND / "index.html")
 
 @app.get("/health")
 def health():
