@@ -119,9 +119,20 @@ def _upsert_candle(token: str, candle: dict):
         old=by_time.get(stamp)
         if old:
             is_live=candle.get("source")=="live"
-            candle={"time":stamp,"open":old["open"],"high":max(old["high"],candle["high"]),"low":min(old["low"],candle["low"]),"close":candle["close"] if is_live else old["close"]}
+            if is_live:
+                merged={"time":stamp,"open":old["open"],"high":max(old["high"],candle["high"]),
+                        "low":min(old["low"],candle["low"]),"close":candle["close"],"source":"live"}
+            else:
+                # Historical OHLC is authoritative for the minute open; preserve
+                # the latest streaming close if live data arrived first.
+                merged={"time":stamp,"open":candle["open"],"high":max(old["high"],candle["high"]),
+                        "low":min(old["low"],candle["low"]),
+                        "close":old["close"] if old.get("source")=="live" else candle["close"],
+                        "source":old.get("source","historical")}
+            candle=merged
         else:
             candle={k:candle[k] for k in ("time","open","high","low","close")}
+            candle["source"]="live" if candle.get("source")=="live" else "historical"
         by_time[stamp]=candle
         candle_store[token]=deque([by_time[k] for k in sorted(by_time)][-1500:],maxlen=1500)
 
@@ -280,7 +291,13 @@ def market_candles(token: str):
 @app.get("/api/v1/market/history-status")
 def market_history_status():
     state=dict(feed.state) if feed else {}
-    return {"state":state.get("history_state","not_started"),"symbols_completed":state.get("history_symbols",0),"candles_loaded":state.get("history_candles",0),"errors":state.get("history_errors",[]),"completed_at":state.get("history_completed_at")}
+    return {"state":state.get("history_state","not_started"),
+            "symbols_completed":state.get("history_symbols",0),
+            "symbols_expected":state.get("history_expected_symbols",0),
+            "candles_loaded":state.get("history_candles",0),
+            "started_at":state.get("history_started_at"),
+            "errors":state.get("history_errors",[]),
+            "completed_at":state.get("history_completed_at")}
 
 @app.post("/api/v1/calculate/zone")
 def calculate_zone(request: ZoneRequest):
