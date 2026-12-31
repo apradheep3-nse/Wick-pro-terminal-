@@ -24,22 +24,13 @@ class AngelOneFeed:
         self.thread.start()
 
     def _get_historical_candles(self, smart, params):
-        """Use Angel One's documented IPv4/IPv6 historical host.
+        """Use the official Angel One SmartAPI SDK historical-data method.
 
-        The official SDK still defaults to apiconnect.angelone.in. The
-        historical API also documents apiconnect-v2.angelone.in; use that
-        host for candles while keeping the existing SDK session and live
-        WebSocket untouched.
+        This deliberately delegates URL, authentication headers, JSON encoding,
+        and response handling to SmartConnect._request, matching the upstream
+        smartapi-python implementation instead of maintaining a second HTTP client.
         """
-        import requests
-        headers = smart.requestHeaders()
-        headers["Authorization"] = "Bearer " + smart.access_token
-        response = requests.post(
-            "https://apiconnect-v2.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData",
-            json=params, headers=headers, timeout=15
-        )
-        response.raise_for_status()
-        return response.json()
+        return smart.getCandleData(dict(params))
 
     def _backfill_today(self, smart):
         """Recover the full current NSE session, even when service starts before 09:15."""
