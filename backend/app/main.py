@@ -34,6 +34,14 @@ class TimeframeZoneRequest(ZoneRequest):
 class BreadthRequest(BaseModel):
     stocks: list[dict]
 
+class AngelOneSettingsRequest(BaseModel):
+    settings_password: str = Field(min_length=12, max_length=256)
+    api_key: str = Field(min_length=1, max_length=256)
+    client_code: str = Field(min_length=1, max_length=128)
+    pin: str = Field(min_length=1, max_length=128)
+    totp_secret: str = Field(min_length=1, max_length=256)
+
+
 def ingest_tick(message: dict):
     ticks.append(message)
     token = str(message.get("token") or message.get("symbolToken") or "UNKNOWN")
@@ -75,6 +83,30 @@ async def startup():
     event_loop = asyncio.get_running_loop()
     feed = AngelOneFeed(ingest_tick)
     if os.getenv("ANGEL_API_KEY"): feed.start()
+
+@app.get("/api/v1/settings/status")
+def settings_status():
+    keys = ["ANGEL_API_KEY", "ANGEL_CLIENT_CODE", "ANGEL_PIN", "ANGEL_TOTP_SECRET"]
+    configured = all(bool(os.getenv(key)) for key in keys)
+    return {"provider": "angel_one", "configured": configured,
+            "connected": bool(feed and feed.state.get("connected")),
+            "instrument_master": feed.state.get("instrument_master") if feed else "not loaded"}
+
+@app.post("/api/v1/settings/angel-one")
+def save_angel_one_settings(request: AngelOneSettingsRequest):
+    import hmac
+    expected = os.getenv("WICKDESK_SETTINGS_PASSWORD", "")
+    if len(expected) < 12 or not hmac.compare_digest(request.settings_password, expected):
+        raise HTTPException(status_code=401, detail="Settings password is incorrect or not configured on the server.")
+    global feed
+    # Credentials are held server-side only; never returned to the browser or written to logs.
+    os.environ["ANGEL_API_KEY"] = request.api_key.strip()
+    os.environ["ANGEL_CLIENT_CODE"] = request.client_code.strip()
+    os.environ["ANGEL_PIN"] = request.pin.strip()
+    os.environ["ANGEL_TOTP_SECRET"] = request.totp_secret.strip()
+    feed = AngelOneFeed(ingest_tick)
+    feed.start()
+    return {"saved": True, "message": "Credentials accepted by the server. Checking Angel One authentication and market feed."}
 
 @app.get("/")
 def home():
