@@ -93,7 +93,7 @@ class CandleInput(BaseModel):
 
 class ZoneRequest(BaseModel):
     candles: list[CandleInput]
-    threshold: float = Field(default=51.0, gt=0)
+    threshold: float = Field(default=91.6, gt=0)
 
 class TimeframeZoneRequest(ZoneRequest):
     timeframe_minutes: int = Field(default=1, ge=1, le=60)
