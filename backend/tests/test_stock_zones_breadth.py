@@ -7,7 +7,7 @@ from app.engines.strategy import Candle
 
 def test_stock_threshold_uses_stock_own_open_reference():
     # 56 NIFTY points / 25,750 futures open, scaled to a 1,200 stock open.
-    assert stock_wick_threshold(56, 25750, 1200) == pytest.approx(2.60932038835)
+    assert stock_wick_threshold(56, 25750, 1200) == pytest.approx(2.60970873786)
 
 
 def test_stock_zone_uses_converted_threshold_and_own_candles():
@@ -20,7 +20,7 @@ def test_stock_zone_uses_converted_threshold_and_own_candles():
     assert result["formation_time"] == candles[1].timestamp
     assert result["high"] == 1200
     assert result["low"] == 1196
-    assert result["stock_threshold"] == pytest.approx(2.60932038835)
+    assert result["stock_threshold"] == pytest.approx(2.60970873786)
 
 
 @pytest.mark.parametrize("values", [(0, 25000, 100), (50, 0, 100), (50, 25000, -1)])
