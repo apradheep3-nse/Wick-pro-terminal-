@@ -84,7 +84,13 @@ Below the strip, provide a sortable stock table: symbol, opening ref, converted 
 - No overnight candle joins and no overnight gap contribution.
 - Missing minutes are gaps, not synthetic flat candles.
 
-## 7. Chart interaction
+## 7. Pivot, support/resistance and confirmation
+- Show the target/formation candle and its timestamp explicitly. The proposed pivot research idea uses the opening-to-zone-start range and OHLC midpoint context, but the exact pivot formula must be recovered from the original app/source or user-approved specification before implementation; do not invent a formula.
+- Keep the 57-point S/R offset as a separate locked input. Display the anchor price, direction, offset and calculation source.
+- Any three-consecutive-closes-below-zone-low PUT confirmation discussed in earlier design is a candidate confirmation rule to verify against the original strategy prompt/source; it is not automatically part of the five Pine zones and must be versioned/tested separately.
+- Manual CE and PE alerts are allowed. Alerts must show the triggering condition, timestamp, underlying level and option contract context; no automatic order placement.
+
+## 8. Chart interaction
 - Smooth pinch/drag/scroll zoom and pan on Android; desktop mouse drag/scroll supported.
 - Crosshair tooltip shows NIFTY OHLC, candle timestamp, active zone values and breadth counts/percentages at the same timestamp.
 - Scroll back through locally cached history; load older data in bounded chunks without freezing the UI.
@@ -94,7 +100,7 @@ Below the strip, provide a sortable stock table: symbol, opening ref, converted 
 - Provide visible session separators and clear date/session labels.
 - Chart must not auto-jump to latest if the user is reviewing historical candles; offer a clear return-to-live control.
 
-## 8. Data freshness and failure states
+## 9. Data freshness and failure states
 Show distinct states: LIVE, DELAYED, STALE, RECONNECTING, HISTORY ONLY, PARTIAL DATA, NO DATA. State is based on actual last accepted market event, not merely socket-open state.
 - WebSocket open is not proof of subscription success or fresh prices.
 - Detect missing sequence/minute intervals and backfill from historical REST where supported.
@@ -102,7 +108,7 @@ Show distinct states: LIVE, DELAYED, STALE, RECONNECTING, HISTORY ONLY, PARTIAL 
 - A stock with no current candle becomes unavailable for that timestamp, not unchanged.
 - Breadth recalculates only from valid current observations and publishes its valid denominator.
 
-## 9. Acceptance tests
+## 10. Acceptance tests
 1. All breadth series and NIFTY candles share identical timestamps and visible-range behavior.
 2. Above% and Below% use the secondary 0–100% scale, not the NIFTY price scale.
 3. A/B/I percentages match deterministic hand-calculated fixtures.
