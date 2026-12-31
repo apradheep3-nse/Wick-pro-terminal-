@@ -12,14 +12,14 @@ def test_stock_threshold_uses_stock_own_open_reference():
 
 def test_stock_zone_uses_converted_threshold_and_own_candles():
     candles = [
-        Candle("2026-12-31T09:15:00+05:30", 1200, 1201, 1198, 1199),
-        Candle("2026-12-31T09:16:00+05:30", 1199, 1200, 1196, 1197),
+        Candle("2026-12-31T09:15:00+05:30", 1200, 1201, 1197.5, 1199),
+        Candle("2026-12-31T09:16:00+05:30", 1199, 1200, 1195.5, 1197),
     ]
     result = calculate_stock_zone(candles, 56, 25750, 1200)
     assert result["formed"] is True
     assert result["formation_time"] == candles[1].timestamp
     assert result["high"] == 1200
-    assert result["low"] == 1196
+    assert result["low"] == 1195.5
     assert result["stock_threshold"] == pytest.approx(2.60970873786)
 
 
