@@ -1,10 +1,14 @@
 """Angel One SmartAPI WebSocket adapter with automatic scrip-master discovery."""
 import os, threading, time
+from datetime import datetime, time as clock_time
+from zoneinfo import ZoneInfo
 from app.feed.instrument_master import resolve_instruments
 
 class AngelOneFeed:
-    def __init__(self,on_tick):
+    def __init__(self,on_tick,on_candle=None):
         self.on_tick=on_tick
+        self.on_candle=on_candle or (lambda token, candle: None)
+        self.history_thread=None
         self.thread=None
         self.instruments=None
         self.state={"provider":"angel_one","configured":False,"socket_open":False,"connected":False,"subscriptions":0,"last_message_at":None,"last_error":None,"auth_state":"not_started","instrument_master":"not loaded","stock_count":0}
@@ -18,6 +22,51 @@ class AngelOneFeed:
         self.state["configured"]=True
         self.thread=threading.Thread(target=self._run,daemon=True,name="angel-one-feed")
         self.thread.start()
+
+    def _backfill_today(self, smart):
+        """Recover today's 09:15 IST session before/alongside live ticks.
+
+        Angel One documents ONE_MINUTE history for up to 30 days per request;
+        a single NSE session is below the endpoint's 500-record response ceiling.
+        Pace calls below the documented 3 requests/second limit.
+        """
+        ist=ZoneInfo("Asia/Kolkata")
+        now=datetime.now(ist)
+        start=now.replace(hour=9,minute=15,second=0,microsecond=0)
+        if now.time()<clock_time(9,15):
+            self.state.update(history_state="waiting_for_market",history_symbols=0,history_candles=0)
+            return
+        end=now.replace(second=0,microsecond=0)
+        self.state.update(history_state="backfilling",history_symbols=0,history_candles=0,history_errors=[])
+        items=[]
+        for item in [self.instruments["nifty"],*self.instruments["stocks"].values(),self.instruments["futures"],self.instruments["sensex"]]:
+            items.append(item)
+        total=0;completed=0;errors=[]
+        for item in items:
+            try:
+                response=smart.getCandleData({
+                    "exchange":item["exchange"],"symboltoken":str(item["token"]),
+                    "interval":"ONE_MINUTE","fromdate":start.strftime("%Y-%m-%d %H:%M"),
+                    "todate":end.strftime("%Y-%m-%d %H:%M")})
+                if not isinstance(response,dict) or not response.get("status"):
+                    raise RuntimeError(str((response or {}).get("message","historical API returned no success status")))
+                rows=response.get("data") or []
+                for row in rows:
+                    if not isinstance(row,(list,tuple)) or len(row)<5: continue
+                    stamp=datetime.fromisoformat(str(row[0]).replace("Z","+00:00"))
+                    if stamp.tzinfo is None: stamp=stamp.replace(tzinfo=ist)
+                    stamp=stamp.astimezone(ist)
+                    epoch=int(stamp.timestamp())
+                    candle={"time":epoch,"open":float(row[1]),"high":float(row[2]),"low":float(row[3]),"close":float(row[4])}
+                    if candle["high"]<max(candle["open"],candle["close"],candle["low"]) or candle["low"]>min(candle["open"],candle["close"]):
+                        continue
+                    self.on_candle(str(item["token"]),candle);total+=1
+                completed+=1
+            except Exception as exc:
+                errors.append({"symbol":item.get("symbol","unknown"),"error":type(exc).__name__})
+            self.state.update(history_symbols=completed,history_candles=total,history_errors=errors)
+            time.sleep(0.4)
+        self.state.update(history_state="ready" if not errors else ("partial" if completed else "error"),history_completed_at=datetime.now(ist).isoformat(),history_symbols=completed,history_candles=total,history_errors=errors)
 
     def _run(self):
         try:
@@ -35,6 +84,8 @@ class AngelOneFeed:
                 self.state["auth_state"]="failed"
                 raise RuntimeError("Angel One authentication failed. Saved credentials were kept; use Reconnect to retry.")
             self.state["auth_state"]="authenticated"
+            self.history_thread=threading.Thread(target=self._backfill_today,args=(smart,),daemon=True,name="angel-history-backfill")
+            self.history_thread.start()
             ws=SmartWebSocketV2(session["data"]["jwtToken"],api_key,client,smart.getfeedToken())
             def opened(_):
                 self.state.update(socket_open=True,connected=False,last_error=None)
