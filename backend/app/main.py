@@ -227,6 +227,8 @@ def market_history_status():
     state=dict(feed.state) if feed else {}
     return {"state":state.get("history_state","not_started"),
             "symbols_completed":state.get("history_symbols",0),
+            "today_symbols":state.get("history_today_symbols",0),
+            "total_symbols_completed":state.get("history_total_symbols_completed",0),
             "symbols_expected":state.get("history_expected_symbols",0),
             "candles_loaded":state.get("history_candles",0),
             "started_at":state.get("history_started_at"),
