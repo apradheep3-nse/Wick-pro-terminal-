@@ -84,7 +84,7 @@ async function saveAngelSettings(){
  button.disabled=true;note.textContent='Sending credentials securely to the backend…';
  try{
   const response=await fetch('/api/v1/settings/angel-one',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  const result=await response.json();if(!response.ok)throw new Error(result.detail||'Connection setup failed');
+  const result=await response.json();if(!response.ok){const detail=result.detail;let message;if(Array.isArray(detail)){message=detail.map(item=>{const where=Array.isArray(item.loc)?item.loc.filter(x=>x!=='body').join('.'):'input';return where+': '+(item.msg||JSON.stringify(item))}).join(' | ')}else if(detail&&typeof detail==='object'){message=detail.message||detail.msg||JSON.stringify(detail)}else{message=detail||result.message||'Connection setup failed'}throw new Error(message)}
   ['angelSettingsPassword','angelApiKey','angelClientCode','angelPin','angelTotpSecret'].forEach(id=>document.getElementById(id).value='');
   note.textContent=result.message;await refreshAngelSettings();setTimeout(refresh,1500);
  }catch(error){note.textContent='Could not save settings: '+error.message}
