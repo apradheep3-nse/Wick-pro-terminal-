@@ -119,7 +119,7 @@ def _upsert_candle(token: str, candle: dict):
         old=by_time.get(stamp)
         if old:
             is_live=candle.get("source")=="live"
-            candle={"time":stamp,"open":old["open"] if is_live else candle["open"],"high":max(old["high"],candle["high"]),"low":min(old["low"],candle["low"]),"close":candle["close"] if is_live else old["close"]}
+            candle={"time":stamp,"open":old["open"],"high":max(old["high"],candle["high"]),"low":min(old["low"],candle["low"]),"close":candle["close"] if is_live else old["close"]}
         else:
             candle={k:candle[k] for k in ("time","open","high","low","close")}
         by_time[stamp]=candle
