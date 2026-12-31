@@ -23,6 +23,24 @@ class AngelOneFeed:
         self.thread=threading.Thread(target=self._run,daemon=True,name="angel-one-feed")
         self.thread.start()
 
+    def _get_historical_candles(self, smart, params):
+        """Use Angel One's documented IPv4/IPv6 historical host.
+
+        The official SDK still defaults to apiconnect.angelone.in. The
+        historical API also documents apiconnect-v2.angelone.in; use that
+        host for candles while keeping the existing SDK session and live
+        WebSocket untouched.
+        """
+        import requests
+        headers = smart.requestHeaders()
+        headers["Authorization"] = "Bearer " + smart.access_token
+        response = requests.post(
+            "https://apiconnect-v2.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData",
+            json=params, headers=headers, timeout=15
+        )
+        response.raise_for_status()
+        return response.json()
+
     def _backfill_today(self, smart):
         """Recover the full current NSE session, even when service starts before 09:15."""
         ist=ZoneInfo("Asia/Kolkata")
@@ -47,10 +65,11 @@ class AngelOneFeed:
             last_error=None
             for attempt in range(3):
                 try:
-                    response=smart.getCandleData({
+                    request_params={
                         "exchange":item["exchange"],"symboltoken":str(item["token"]),
                         "interval":"ONE_MINUTE","fromdate":start.strftime("%Y-%m-%d %H:%M"),
-                        "todate":end.strftime("%Y-%m-%d %H:%M")})
+                        "todate":end.strftime("%Y-%m-%d %H:%M")}
+                    response=self._get_historical_candles(smart,request_params)
                     if not isinstance(response,dict) or not response.get("status"):
                         message=(response or {}).get("message","historical API returned no success status") if isinstance(response,dict) else "invalid historical API response"
                         code=(response or {}).get("errorcode","") if isinstance(response,dict) else ""
