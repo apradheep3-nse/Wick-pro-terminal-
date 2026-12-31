@@ -17,10 +17,10 @@ Final decision: (A) one precisely defined setup that survives independent review
 These are five functional layers, not five interchangeable chatbots. AI proposes and critiques; deterministic code calculates. Never simulate an unavailable model call.
 
 ## Terminal/chart requirements
-Read `docs/TERMINAL_ARCHITECTURE.md`, `docs/PRIMARY_CHART_AND_STOCK_BREADTH_SPEC.md` and `docs/LIVE_CHART_ENGINE_AND_DATA_PIPELINE.md` before planning implementation. Preserve the earlier Termux WebView/Lightweight Charts + SQLite chart engine and its one-minute update contract where source confirms it. The main NIFTY chart must carry synchronized green Above% and red Below% stock-breadth series on a secondary 0–100% scale and shared time axis. Display eligible coverage and Inside/Not-formed/Unavailable counts. Do not use a separate default breadth chart. Section-level owners are defined in `prompts/MODULE_AGENT_PROMPTS.md`.
+Read `docs/TERMINAL_ARCHITECTURE.md`, `docs/PRIMARY_CHART_AND_STOCK_BREADTH_SPEC.md` and `docs/LIVE_CHART_ENGINE_AND_DATA_PIPELINE.md` before planning implementation. Preserve the earlier Android WebView/Lightweight Charts + SQLite chart engine and its one-minute update contract where source confirms it. The main NIFTY chart must carry synchronized green Above% and red Below% stock-breadth series on a secondary 0–100% scale and shared time axis. Display eligible coverage and Inside/Not-formed/Unavailable counts. Do not use a separate default breadth chart. Section-level owners are defined in `prompts/MODULE_AGENT_PROMPTS.md`.
 
 ## Immutable baseline
-- Lower-wick accumulation threshold: 91.6. Do not silently substitute 91.5.
+- Thresholds are profile- and run-specific: Wick Desk defaults to 51 points; 91.6 is a separate testable value. For the original Pine compatibility profile, read the actual default from the verified source. Never assume or hardcode a universal threshold.
 - Gap activation threshold: 0.
 - Session: 09:15–15:30 IST (Asia/Kolkata).
 - Stop loss: 15 NIFTY points.
@@ -29,7 +29,7 @@ Read `docs/TERMINAL_ARCHITECTURE.md`, `docs/PRIMARY_CHART_AND_STOCK_BREADTH_SPEC
 - S/R offset: 57 points.
 - NIFTY option strike interval: 50 points.
 
-Other thresholds may be tested as separately versioned experiments, but always retain 91.6 as control.
+Keep 51 and 91.6 as separately identified runs when comparing Wick Desk. For Pine compatibility, use the verified source configuration as its own control; do not silently merge the profiles.
 
 ## Formula invariants to verify against source
 Original Pine title: NIFTY 5 Independent Accumulation Zones + 57 Pts S/R.
@@ -79,7 +79,7 @@ Chronological splits only; random shuffle prohibited. Features must be known at 
 ## Required deliverables
 1. Formula map and source-parity report.
 2. Data inventory, coverage, quality and missing-data report.
-3. Reproducible 91.6 baseline backtest.
+3. Reproducible profile-specific baseline runs, including the 51-point Wick Desk default and a separate 91.6 test.
 4. All 24 experiment result cards.
 5. Interaction and ML model comparison, calibration and feature stability.
 6. Independent reviewer findings and disagreements.
@@ -87,7 +87,7 @@ Chronological splits only; random shuffle prohibited. Features must be known at 
 8. Reproducible report with run IDs, config/code versions, data hashes, costs and limitations.
 
 ## First execution
-Inventory source and datasets. Locate/request original Pine Script, backend, tests and historical candles. Verify all five zones. Audit 1-minute NIFTY and NIFTY Futures data. Reproduce 91.6 baseline without optimization. Only then run 24 experiments. Do not prioritize UI polish or unrelated indicators. Do not place live orders.
+Inventory source and datasets. Locate/request original Pine Script, backend, tests and historical candles. Verify all five zones. Audit 1-minute NIFTY and NIFTY Futures data. Reproduce each strategy profile's declared baseline without optimization (Wick Desk default 51; 91.6 as a separate test; Pine profile from verified source). Only then run 24 experiments. Do not prioritize UI polish or unrelated indicators. Do not place live orders.
 
 ## Parameterized wick-threshold policy (authoritative clarification)
 The wick threshold is a user-configurable experiment parameter, not an immutable strategy constant. The Wick Desk specification sets 51 points as its default input. The value 91.6 is an important testable value/control experiment, not a permanently fixed setting and not a replacement for 51. The research engine must accept a threshold per backtest/run, store it in the run manifest, and compare values such as 51 and 91.6 on identical data and identical execution assumptions. Never hardcode either value into the calculation formula. Preserve each run as a separately identified configuration; do not optimize on the final holdout. All other strategy invariants remain source-controlled and must be verified against the original Pine Script.
