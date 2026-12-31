@@ -1,46 +1,47 @@
 # Wick Pro — Advanced Quant Terminal & AI Strategy Factory
 
-This repository consolidates the Wick Pro strategy research, live chart-engine design, NIFTY-plus-stock-breadth specification, and the Wick Desk executable terminal foundation.
+## Angel One setup — no manual instrument tokens
 
-## Read the terminal design first
+Wick Desk automatically downloads Angel One's public [OpenAPI Scrip Master](https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json) at startup. It resolves NIFTY 50, the nearest unexpired NIFTY index future, SENSEX and NIFTY 50 constituent tokens, then builds the WebSocket subscription list. It also tries the official NIFTY 50 constituent CSV and uses a clearly labelled fallback universe if that CSV is unavailable. If fewer than 45 constituents resolve, it refuses to claim a complete breadth feed.
 
-1. [Terminal architecture](docs/TERMINAL_ARCHITECTURE.md) — product modules, system design and build order.
-2. [Primary NIFTY chart + stock breadth](docs/PRIMARY_CHART_AND_STOCK_BREADTH_SPEC.md) — synchronized NIFTY candles, green Above% / red Below% overlay, secondary percent scale, breadth formulas and coverage.
-3. [Live chart engine + data pipeline](docs/LIVE_CHART_ENGINE_AND_DATA_PIPELINE.md) — Lightweight Charts, candle construction, history, live-feed health and recovery.
-4. [Module agent prompts](prompts/MODULE_AGENT_PROMPTS.md) — section-owning AI agents for chart, breadth, Futures, options, volatility, backtesting and review.
+You configure only these four Angel One authentication secrets in Render:
+- `ANGEL_API_KEY`
+- `ANGEL_CLIENT_CODE`
+- `ANGEL_PIN`
+- `ANGEL_TOTP_SECRET`
 
-## AI Strategy Factory
+Do NOT configure `ANGEL_SYMBOL_TOKENS`, `ANGEL_NIFTY_TOKEN`, `ANGEL_FUTURES_TOKEN` or `ANGEL_SENSEX_TOKEN`. They are discovered automatically. Never commit credentials to GitHub or send them in chat.
 
-5. [Master factory prompt](prompts/MASTER_FACTORY_PROMPT.md) — research mission and locked invariants.
-6. [AI team role prompts](prompts/AI_TEAM_AND_ROLE_PROMPTS.md) — AI roles and research workflow.
-7. [24-experiment matrix](prompts/EXPERIMENT_MATRIX_24.md).
-8. [Data and backtest contract](prompts/DATA_AND_BACKTEST_CONTRACT.md).
-9. [Results and approval schema](prompts/RESULTS_AND_APPROVAL_SCHEMA.md).
-10. [Baseline test input](prompts/BASELINE_TEST_INPUT.md).
+## Strategy and terminal documentation
 
-## Locked strategy distinctions
+- [Terminal architecture](docs/TERMINAL_ARCHITECTURE.md)
+- [Primary NIFTY chart + stock breadth](docs/PRIMARY_CHART_AND_STOCK_BREADTH_SPEC.md)
+- [Live chart engine + data pipeline](docs/LIVE_CHART_ENGINE_AND_DATA_PIPELINE.md)
+- [Module agent prompts](prompts/MODULE_AGENT_PROMPTS.md)
+- [Master factory prompt](prompts/MASTER_FACTORY_PROMPT.md)
+- [AI team role prompts](prompts/AI_TEAM_AND_ROLE_PROMPTS.md)
+- [24-experiment matrix](prompts/EXPERIMENT_MATRIX_24.md)
+- [Data and backtest contract](prompts/DATA_AND_BACKTEST_CONTRACT.md)
+- [Results and approval schema](prompts/RESULTS_AND_APPROVAL_SCHEMA.md)
+- [Baseline test input](prompts/BASELINE_TEST_INPUT.md)
 
-- Wick Desk source profile: default lower-wick threshold 51, configurable for each experiment.
+## Strategy profiles
+
+- Wick Desk source profile: default lower-wick threshold 51, configurable per experiment.
 - 91.6 is a separate testable threshold, not a hard-coded universal setting.
-- Original Wick Pro Pine profile remains a separate compatibility profile; do not silently merge its five-zone rules into the one-zone Wick Desk specification.
-- Original strategy formulas and source specifications remain authoritative.
-- No fabricated market prices, no silent stale-data substitution, and no automatic order placement.
+- Original Wick Pro Pine profile remains separate; do not silently merge its five-zone rules into the one-zone Wick Desk specification.
 
-## Executable terminal foundation
+## Executable foundation
 
-The current build adds:
-- Responsive dark quant-terminal dashboard and Lightweight Charts candlestick surface.
-- FastAPI service, health/feed-status/market endpoints and WebSocket stream.
-- Angel One SmartAPI WebSocket V2 adapter with credentials read from environment variables only.
-- One-minute candle aggregation from actual live ticks.
-- Configurable Wick Zone calculation, three-close PUT confirmation, and ABOVE / BELOW / INSIDE breadth calculation.
-- Docker/Render deployment files and GitHub Actions tests.
+Responsive dashboard, Lightweight Charts, FastAPI, Angel One SmartAPI WebSocket adapter, automatic scrip-master token discovery, live tick-to-minute candle aggregation, configurable Wick Zone calculation, three-close PUT confirmation, breadth calculation, Docker/Render deployment and CI tests.
 
-This is an initial executable foundation, not a finished production terminal. Live data requires valid Angel One API access, verified instrument tokens and deployment secrets. No live feed or historical dataset is bundled. AI agents do not autonomously rewrite or deploy code in this version; CI provides deterministic test gating.
+This is an initial executable foundation, not a completed production terminal. Live data still requires valid SmartAPI authentication and successful broker connectivity. AI agents do not autonomously rewrite or deploy source code in this build; CI is the current deterministic quality gate.
+
+## Deploy
+
+Create a Render Blueprint from this repository's `render.yaml`. Add only the four Angel One authentication secrets above. Open the generated HTTPS URL. Free hosting may sleep or impose service limits; verify WebSocket suitability before relying on it during market hours.
 
 ## Run locally
-
-From the repository root:
 
 ```bash
 cd backend
@@ -49,26 +50,6 @@ python -m venv .venv
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
-
-Open `http://localhost:8000`. On a phone, use the host device's reachable LAN address with port 8000; both devices must share a network. Do not expose the development server directly to the public internet.
-
-## Angel One environment configuration
-
-Set these as deployment environment secrets; never commit them:
-- `ANGEL_API_KEY`
-- `ANGEL_CLIENT_CODE`
-- `ANGEL_PIN`
-- `ANGEL_TOTP_SECRET`
-- `ANGEL_SYMBOL_TOKENS`
-- `ANGEL_NIFTY_TOKEN`
-- `ANGEL_FUTURES_TOKEN` (optional)
-- `ANGEL_SENSEX_TOKEN` (optional)
-
-`ANGEL_SYMBOL_TOKENS` is a JSON array for SmartAPI WebSocket V2, e.g. `[{"exchangeType":1,"tokens":["<NIFTY_TOKEN>","<STOCK_TOKEN>"]}]`. Replace placeholders with current instrument tokens from Angel One's official instrument master and verify the exchange type before live use.
-
-## Deploy
-
-The repository includes a Dockerfile and Render Blueprint. Create a new Blueprint in Render from this repository, then add the Angel One environment secrets to the service settings. Open the generated HTTPS URL. Free hosting may sleep or impose limits; verify WebSocket support and the selected service plan before relying on it during market hours.
 
 ## API
 
@@ -82,8 +63,4 @@ The repository includes a Dockerfile and Render Blueprint. Create a new Blueprin
 - `POST /api/v1/calculate/direction`
 - `WS /ws/market`
 
-## Validation
-
-`cd backend && pytest -q`
-
-Disconnected, stale or missing data must never be treated as live. The frontend displays a disconnected state until an authenticated feed is actually connected.
+Disconnected, stale or missing data must never be treated as live.
