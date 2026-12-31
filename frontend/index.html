@@ -103,4 +103,21 @@ async function reconnectAngelSettings(){
 document.getElementById('reconnectAngelSettings').addEventListener('click',reconnectAngelSettings);
 refreshAngelSettings();
 document.getElementById('refresh').onclick=refresh;refresh();connect();setInterval(refresh,5000);
+</script><script>
+(function(){
+ const main=document.querySelector('main'),tiles=main.querySelector('.tiles'),layout=main.querySelector('.layout'),lower=main.querySelector('.lower');
+ const chart=layout.querySelector('.chartpanel'),side=layout.querySelector('.side'),panels=[...side.children];
+ const zone=panels[0],breadth=panels[1],diagnostics=panels[2],stock=lower.children[0],connection=lower.children[1],research=lower.children[2];
+ const terminal=document.createElement('section'),strategy=document.createElement('section'),settings=document.createElement('section');
+ terminal.className='view active';terminal.id='terminalView';strategy.className='view';strategy.id='strategyView';settings.className='view';settings.id='settingsView';
+ main.replaceChildren(terminal,strategy,settings);terminal.append(tiles,layout,stock);layout.replaceChildren(chart,breadth);strategy.append(zone,research);settings.append(connection,diagnostics);
+ document.querySelectorAll('.tabbar button').forEach(button=>button.addEventListener('click',()=>{
+ document.querySelectorAll('.tabbar button').forEach(x=>x.classList.toggle('active',x===button));
+ terminal.classList.toggle('active',button.dataset.tab==='terminal');strategy.classList.toggle('active',button.dataset.tab==='strategy');settings.classList.toggle('active',button.dataset.tab==='settings');
+ if(button.dataset.tab==='terminal'){setTimeout(()=>window.dispatchEvent(new Event('resize')),50)}
+ }));
+ const search=document.getElementById('stockSearch'),sort=document.getElementById('stockSort'),body=document.getElementById('stocks');
+ function filterRows(){const q=(search.value||'').trim().toUpperCase(),rows=[...body.querySelectorAll('tr')];rows.sort((a,b)=>sort.value==='price'?Number(b.children[1]?.textContent||0)-Number(a.children[1]?.textContent||0):a.children[0].textContent.localeCompare(b.children[0].textContent));rows.forEach(row=>{row.hidden=!row.children[0].textContent.toUpperCase().includes(q);body.append(row)})}
+ search.addEventListener('input',filterRows);sort.addEventListener('change',filterRows);new MutationObserver(filterRows).observe(body,{childList:true});
+})();
 </script></body></html>
