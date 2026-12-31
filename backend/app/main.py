@@ -81,7 +81,7 @@ def health():
 
 @app.get("/api/v1/config")
 def public_config():
-    return {"nifty_token":os.getenv("ANGEL_NIFTY_TOKEN"),"timezone":"Asia/Kolkata"}
+    return {"nifty_token":os.getenv("ANGEL_NIFTY_TOKEN"),"futures_token":os.getenv("ANGEL_FUTURES_TOKEN"),"sensex_token":os.getenv("ANGEL_SENSEX_TOKEN"),"timezone":"Asia/Kolkata"}
 
 @app.get("/api/v1/feed/status")
 def feed_status():
