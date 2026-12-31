@@ -91,3 +91,15 @@ Inventory source and datasets. Locate/request original Pine Script, backend, tes
 
 ## Parameterized wick-threshold policy (authoritative clarification)
 The wick threshold is a user-configurable experiment parameter, not an immutable strategy constant. The Wick Desk specification sets 51 points as its default input. The value 91.6 is an important testable value/control experiment, not a permanently fixed setting and not a replacement for 51. The research engine must accept a threshold per backtest/run, store it in the run manifest, and compare values such as 51 and 91.6 on identical data and identical execution assumptions. Never hardcode either value into the calculation formula. Preserve each run as a separately identified configuration; do not optimize on the final holdout. All other strategy invariants remain source-controlled and must be verified against the original Pine Script.
+
+
+## Repository-wide correction propagation (mandatory)
+Whenever the user corrects a requirement, default, label, workflow, formula interpretation or implementation detail:
+1. Search the entire repository for every occurrence and dependent reference, not only the file currently being edited.
+2. Classify each occurrence as canonical, derived implementation, test/fixture, UI copy, deployment/configuration, documentation or AI prompt.
+3. Apply the correction consistently to all affected sections in the same change set. Do not leave stale labels, examples, defaults, comments or setup steps behind.
+4. Preserve distinct strategy profiles and source-defined behavior. A correction to one profile must not silently alter another.
+5. Add or update a regression test where the correction affects executable behavior or an API contract.
+6. Re-run CI and inspect the changed files and latest workflow result. If CI is pending or fails, report that accurately; never call it passed.
+7. Do not turn a small correction into unrelated feature work. For larger missing modules, document them as NOT IMPLEMENTED rather than pretending they are complete.
+8. Report changed files, commit IDs, test status and remaining blockers. Never claim live market verification without authenticated fresh ticks.
