@@ -1,4 +1,4 @@
-Minute-by-minute stock breadth; missing candles are never forward-filled.
+"""Minute-by-minute stock breadth; missing candles are never forward-filled."""
 
 def classify(close: float, zone_high: float, zone_low: float) -> str:
     if close > zone_high: return 'ABOVE'
