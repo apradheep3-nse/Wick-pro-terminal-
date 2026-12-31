@@ -3,7 +3,7 @@
 This document consolidates the decisions from the Android/Termux Wick Pro builds and the later AI Strategy Factory. It is a product and engineering specification; it does not claim every module is implemented.
 
 ## 1. Product principle
-Wick Pro is a professional, mobile-first quantitative market terminal, not a toy dashboard. Android phone and Termux are the primary development/runtime constraints; desktop browser support is desirable. Do not use Streamlit. Preserve the original Pine Script and verified backend calculations. Build the data and research engine before decorative UI. No automatic order placement.
+Wick Pro is a professional, mobile-first quantitative market terminal, not a toy dashboard. Android phone and browser-first operation are the primary user constraints; desktop browser support is desirable. Do not require the user to operate a command-line environment for routine setup or use. Do not use Streamlit. Preserve the original Pine Script and verified backend calculations. Build the data and research engine before decorative UI. No automatic order placement.
 
 ## 2. Existing work to preserve
 ### Android chart engine checkpoint
