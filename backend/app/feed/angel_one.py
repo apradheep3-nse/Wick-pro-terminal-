@@ -171,7 +171,11 @@ class AngelOneFeed:
             session=smart.generateSession(client,os.environ["ANGEL_PIN"],pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now())
             if not session or not session.get("status"):
                 self.state["auth_state"]="failed"
-                raise RuntimeError("Angel One authentication failed. Saved credentials were kept; use Reconnect to retry.")
+                safe_message = (session or {}).get("message","Angel One rejected the login credentials") if isinstance(session,dict) else "Angel One returned an invalid login response"
+                error_code = (session or {}).get("errorcode","") if isinstance(session,dict) else ""
+                detail = f"{error_code} {safe_message}".strip()
+                self.state["last_error"] = f"Angel One login rejected: {detail[:180]}"
+                raise RuntimeError(f"Angel One login rejected: {detail[:180]}")
             self.state["auth_state"]="authenticated"
             if self.state.get("rest_network_headers") == "runtime_ip_configured":
                 self.history_thread=threading.Thread(target=self._backfill_today,args=(smart,),daemon=True,name="angel-history-backfill")
