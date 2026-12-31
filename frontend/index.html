@@ -120,6 +120,6 @@ document.getElementById('refresh').onclick=refresh;refresh();connect();setInterv
  }));
  const search=document.getElementById('stockSearch'),sort=document.getElementById('stockSort'),body=document.getElementById('stocks');
  function filterRows(){const q=(search.value||'').trim().toUpperCase(),rows=[...body.querySelectorAll('tr')];rows.sort((a,b)=>sort.value==='price'?Number(b.children[1]?.textContent||0)-Number(a.children[1]?.textContent||0):a.children[0].textContent.localeCompare(b.children[0].textContent));rows.forEach(row=>{row.hidden=!row.children[0].textContent.toUpperCase().includes(q);body.append(row)})}
- search.addEventListener('input',filterRows);sort.addEventListener('change',filterRows);new MutationObserver(filterRows).observe(body,{childList:true});
+ search.addEventListener('input',filterRows);sort.addEventListener('change',filterRows);const observer=new MutationObserver(()=>{observer.disconnect();filterRows();observer.observe(body,{childList:true})});observer.observe(body,{childList:true});
 })();
 </script></body></html>
