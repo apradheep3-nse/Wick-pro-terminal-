@@ -197,7 +197,8 @@ def settings_status():
     return {"provider": "angel_one", "configured": configured,
             "credential_store": "reachable" if store["database_reachable"] else "unavailable",
             **store, "auth_state": state.get("auth_state", "not_started"),
-            "feed_state": "live" if state.get("connected") else "offline",
+            "feed_state": "socket_open" if state.get("socket_open") else "offline",
+            "data_fresh": bool(state.get("last_message_at") and time.time()-state.get("last_message_at")<=15),
             "last_error": state.get("last_error"),
             "instrument_master": state.get("instrument_master", "not loaded")}
 
@@ -274,8 +275,12 @@ def feed_status():
     state = dict(feed.state) if feed else {"socket_open":False,"connected":False,"configured":False}
     last_tick = state.get("last_message_at")
     fresh = bool(last_tick and time.time() - last_tick <= 15)
-    state["connected"] = bool(state.get("socket_open") and fresh)
+    # A quiet market is not a disconnected socket. Report transport and tick
+    # freshness separately so the UI does not show a false disconnect.
+    state["connected"] = bool(state.get("socket_open"))
+    state["data_fresh"] = fresh
     state["stale"] = bool(last_tick and not fresh)
+    state["waiting_for_first_tick"] = bool(state.get("socket_open") and not last_tick)
     return {"provider":"angel_one","state":state,"ticks_received":len(ticks),"symbols_with_latest_price":len(latest)}
 
 @app.get("/api/v1/market/latest")
