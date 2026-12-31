@@ -4,11 +4,16 @@
 
 Wick Desk automatically downloads Angel One's public [OpenAPI Scrip Master](https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json) at startup. It resolves NIFTY 50, the nearest unexpired NIFTY index future, SENSEX and NIFTY 50 constituent tokens, then builds the WebSocket subscription list. It also tries the official NIFTY 50 constituent CSV and uses a clearly labelled fallback universe if that CSV is unavailable. If fewer than 45 constituents resolve, it refuses to claim a complete breadth feed.
 
-You configure only these four Angel One authentication secrets in Render:
+The terminal now includes an Angel One connection form under **Research & Control**. For its protected save endpoint, configure one Render secret first:
+- `WICKDESK_SETTINGS_PASSWORD` — choose a long, unique password (at least 12 characters).
+
+Then enter the four Angel One authentication values in the terminal settings form:
 - `ANGEL_API_KEY`
 - `ANGEL_CLIENT_CODE`
 - `ANGEL_PIN`
 - `ANGEL_TOTP_SECRET`
+
+The form sends credentials directly to the backend over the site's HTTPS connection. The backend does not return or log them. In this initial version, Angel One credentials are held in server memory only; they must be entered again after a service restart or redeploy. The settings password is the only value that must be configured in Render.
 
 Do NOT configure `ANGEL_SYMBOL_TOKENS`, `ANGEL_NIFTY_TOKEN`, `ANGEL_FUTURES_TOKEN` or `ANGEL_SENSEX_TOKEN`. They are discovered automatically. Never commit credentials to GitHub or send them in chat.
 
