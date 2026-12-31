@@ -35,8 +35,9 @@
 <label class="muted">Client code<input id="angelClientCode" type="text" autocomplete="off" placeholder="Angel One client code" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <label class="muted">PIN<input id="angelPin" type="password" autocomplete="off" placeholder="Trading account PIN" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <label class="muted">TOTP secret<input id="angelTotpSecret" type="password" autocomplete="off" placeholder="Authenticator TOTP secret" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
-<button id="saveAngelSettings" style="width:100%">Save securely & connect Angel One</button>
-<div class="sub" id="angelSettingsNote">Credentials are sent directly to the backend and are never returned to the page. Set WICKDESK_SETTINGS_PASSWORD in Render before using this form. Credentials currently stay in server memory and must be entered again after a service restart or redeploy.</div>
+<button id="saveAngelSettings" style="width:100%">Save credentials once & connect</button>
+<button id="reconnectAngelSettings" style="width:100%">Reconnect using saved credentials</button>
+<div class="sub" id="angelSettingsNote">Credentials are encrypted in Neon. After the first save, use Reconnect or let the service restore them after a redeploy. Do not generate a new API key or TOTP secret for a normal reconnect.</div>
 </div></div>
 <div class="panel box"><div class="panelhead">RESEARCH & CONTROL</div><div class="metric"><span class="muted">Historical replay</span><span class="tag">Not implemented</span></div><div class="metric"><span class="muted">Threshold experiment</span><span class="tag">Configurable API</span></div><div class="metric"><span class="muted">AI self-repair</span><span class="tag">Not enabled yet</span></div><div class="metric"><span class="muted">Deployment checks</span><span class="tag">GitHub CI</span></div></div>
 </section></main>
@@ -74,7 +75,7 @@ document.getElementById('calculateZone').addEventListener('click',calculateZone)
 async function refreshAngelSettings(){
  try{
   const state=await fetch('/api/v1/settings/status').then(r=>r.json());
-  document.getElementById('angelSettingsStatus').textContent=state.configured?(state.connected?'Angel One connected · instrument master '+state.instrument_master:'Credentials loaded · feed '+(state.instrument_master||'starting')):'Angel One credentials not configured';
+  const db=state.database_reachable?'Neon database reachable':'Neon database unavailable';const saved=state.credentials_saved?'saved securely':'not saved';const auth=state.auth_state||'not_started';const err=state.last_error?' · '+state.last_error:'';document.getElementById('angelSettingsStatus').textContent=db+' · credentials '+saved+' · Angel One auth '+auth+' · feed '+state.feed_state+err;
  }catch(e){document.getElementById('angelSettingsStatus').textContent='Settings status unavailable'}
 }
 async function saveAngelSettings(){
@@ -91,6 +92,14 @@ async function saveAngelSettings(){
  finally{button.disabled=false}
 }
 document.getElementById('saveAngelSettings').addEventListener('click',saveAngelSettings);
+async function reconnectAngelSettings(){
+ const button=document.getElementById('reconnectAngelSettings'),note=document.getElementById('angelSettingsNote');
+ button.disabled=true;note.textContent='Restoring the encrypted credentials already saved in Neon…';
+ try{const response=await fetch('/api/v1/settings/angel-one/reconnect',{method:'POST'});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Reconnect failed');note.textContent=result.message;await refreshAngelSettings();setTimeout(refresh,1500)}
+ catch(error){note.textContent='Reconnect failed: '+error.message}
+ finally{button.disabled=false}
+}
+document.getElementById('reconnectAngelSettings').addEventListener('click',reconnectAngelSettings);
 refreshAngelSettings();
 document.getElementById('refresh').onclick=refresh;refresh();connect();setInterval(refresh,5000);
 </script></body></html>
