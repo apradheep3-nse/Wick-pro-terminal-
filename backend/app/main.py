@@ -198,7 +198,7 @@ def reconnect_saved_angel_one():
         restored = _load_saved_credentials()
         if not restored:
             raise HTTPException(status_code=404, detail="No saved Angel One credentials found. Enter them once in Connection Settings.")
-        feed = AngelOneFeed(ingest_tick)
+        feed = AngelOneFeed(ingest_tick,ingest_historical_candle)
         feed.start()
         return {"saved": True, "started": True,
                 "message": "Using the existing encrypted credentials. No API key or TOTP re-entry required."}
@@ -228,7 +228,7 @@ def save_angel_one_settings(request: AngelOneSettingsRequest):
         raise HTTPException(status_code=503, detail=f"Secure credential storage unavailable: {type(exc).__name__}. Configure DATABASE_URL and verify the database connection.")
     for key, value in payload.items():
         os.environ[key] = value
-    feed = AngelOneFeed(ingest_tick)
+    feed = AngelOneFeed(ingest_tick,ingest_historical_candle)
     feed.start()
     return {"saved": True, "persistent": True,
             "message": "Saved securely to Neon. Angel One login is starting; check connection status below."}
