@@ -34,3 +34,6 @@ Lower wick 91.6; gap activation 0; session 09:15–15:30 IST; SL 15; TP 30; EOD 
 
 ## Expected artifacts
 data_inventory.csv; data_quality_report.md; normalized_candle_manifest.json; baseline_config.json; formula_parity_report.md; experiment_register.csv; trade_log.csv; metrics.json; run_manifest.json with code/data/config hashes and seeds; final_research_report.md. If unavailable, record exact reason. Never fabricate a success artifact.
+
+## Configurable threshold requirement
+The wick threshold is a per-run user input. The Wick Desk chart specification gives 51 points as its default. 91.6 points is a required test value, not a fixed global constant. The calculation engine must accept arbitrary valid user-supplied thresholds, persist the selected value in each run configuration, and support fair side-by-side experiments (including 51 vs 91.6) on identical datasets and validation splits. Do not hardcode either value in calculation logic.
