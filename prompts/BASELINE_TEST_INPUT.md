@@ -60,3 +60,6 @@ Do not assume a file exists. Inventory provided files and explicitly list missin
 ## Critical instruction
 
 Do not invent the original five zone formulas if source is missing. Do not assume a zone event automatically means a trade. Do not report a win rate if no valid trade definition exists. Mark the task UNVERIFIED or UNRUN when required evidence is absent.
+
+## Threshold clarification — configurable test input
+This file defines the 91.6-point test run only. It does not make 91.6 a permanently fixed application setting. The Wick Desk specification's default user input is 51 points. Both 51 and 91.6 must be selectable as separate backtest configurations, and the engine must accept other user-supplied values without code changes. Store the exact threshold in every run manifest. Compare thresholds on the same data, strategy rules, costs and chronological validation splits. Do not tune on the final holdout.
