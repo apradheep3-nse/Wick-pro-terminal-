@@ -49,6 +49,6 @@ class AngelOneFeed:
             ws.on_open,ws.on_data,ws.on_error,ws.on_close=opened,received,failed,closed
             ws.connect()
         except Exception as exc:
-            if self.state.get("auth_state") != "authenticated":
+            if self.state.get("auth_state") == "authenticating":
                 self.state["auth_state"]="failed"
             self.state.update(socket_open=False,connected=False,last_error=f"{type(exc).__name__}: {exc}")
