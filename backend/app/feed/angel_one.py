@@ -24,50 +24,69 @@ class AngelOneFeed:
         self.thread.start()
 
     def _backfill_today(self, smart):
-        """Recover today's 09:15 IST session before/alongside live ticks.
-
-        Angel One documents ONE_MINUTE history for up to 30 days per request;
-        a single NSE session is below the endpoint's 500-record response ceiling.
-        Pace calls below the documented 3 requests/second limit.
-        """
+        """Recover the full current NSE session, even when service starts before 09:15."""
         ist=ZoneInfo("Asia/Kolkata")
-        now=datetime.now(ist)
-        start=now.replace(hour=9,minute=15,second=0,microsecond=0)
-        if now.time()<clock_time(9,15):
+        while True:
+            now=datetime.now(ist)
+            start=now.replace(hour=9,minute=15,second=0,microsecond=0)
+            if now.time()>=clock_time(9,15):
+                break
             self.state.update(history_state="waiting_for_market",history_symbols=0,history_candles=0)
-            return
-        end=now.replace(second=0,microsecond=0)
-        self.state.update(history_state="backfilling",history_symbols=0,history_candles=0,history_errors=[])
+            time.sleep(20)
+        end=datetime.now(ist).replace(second=0,microsecond=0)
+        self.state.update(history_state="backfilling",history_started_at=datetime.now(ist).isoformat(),
+                           history_expected_symbols=0,history_symbols=0,history_candles=0,history_errors=[])
         items=[]
-        for item in [self.instruments["nifty"],*self.instruments["stocks"].values(),self.instruments["futures"],self.instruments["sensex"]]:
-            items.append(item)
+        for item in [self.instruments["nifty"],*self.instruments["stocks"].values(),
+                     self.instruments["futures"],self.instruments["sensex"]]:
+            if item and item.get("token"):
+                items.append(item)
+        self.state["history_expected_symbols"]=len(items)
         total=0;completed=0;errors=[]
         for item in items:
-            try:
-                response=smart.getCandleData({
-                    "exchange":item["exchange"],"symboltoken":str(item["token"]),
-                    "interval":"ONE_MINUTE","fromdate":start.strftime("%Y-%m-%d %H:%M"),
-                    "todate":end.strftime("%Y-%m-%d %H:%M")})
-                if not isinstance(response,dict) or not response.get("status"):
-                    raise RuntimeError(str((response or {}).get("message","historical API returned no success status")))
-                rows=response.get("data") or []
-                for row in rows:
-                    if not isinstance(row,(list,tuple)) or len(row)<5: continue
-                    stamp=datetime.fromisoformat(str(row[0]).replace("Z","+00:00"))
-                    if stamp.tzinfo is None: stamp=stamp.replace(tzinfo=ist)
-                    stamp=stamp.astimezone(ist)
-                    epoch=int(stamp.timestamp())
-                    candle={"time":epoch,"open":float(row[1]),"high":float(row[2]),"low":float(row[3]),"close":float(row[4])}
-                    if candle["high"]<max(candle["open"],candle["close"],candle["low"]) or candle["low"]>min(candle["open"],candle["close"]):
-                        continue
-                    self.on_candle(str(item["token"]),candle);total+=1
-                completed+=1
-            except Exception as exc:
-                errors.append({"symbol":item.get("symbol","unknown"),"error":type(exc).__name__})
+            last_error=None
+            for attempt in range(3):
+                try:
+                    response=smart.getCandleData({
+                        "exchange":item["exchange"],"symboltoken":str(item["token"]),
+                        "interval":"ONE_MINUTE","fromdate":start.strftime("%Y-%m-%d %H:%M"),
+                        "todate":end.strftime("%Y-%m-%d %H:%M")})
+                    if not isinstance(response,dict) or not response.get("status"):
+                        message=(response or {}).get("message","historical API returned no success status") if isinstance(response,dict) else "invalid historical API response"
+                        code=(response or {}).get("errorcode","") if isinstance(response,dict) else ""
+                        raise RuntimeError(f"{code} {message}".strip())
+                    rows=response.get("data") or []
+                    for row in rows:
+                        if not isinstance(row,(list,tuple)) or len(row)<5:
+                            continue
+                        stamp=datetime.fromisoformat(str(row[0]).replace("Z","+00:00"))
+                        if stamp.tzinfo is None:
+                            stamp=stamp.replace(tzinfo=ist)
+                        stamp=stamp.astimezone(ist)
+                        if stamp.date()!=start.date() or stamp<start or stamp>end:
+                            continue
+                        candle={"time":int(stamp.timestamp()),"open":float(row[1]),
+                                "high":float(row[2]),"low":float(row[3]),"close":float(row[4])}
+                        if candle["high"]<max(candle["open"],candle["close"],candle["low"]) or candle["low"]>min(candle["open"],candle["close"]):
+                            continue
+                        self.on_candle(str(item["token"]),candle)
+                        total+=1
+                    completed+=1
+                    last_error=None
+                    break
+                except Exception as exc:
+                    last_error=f"{type(exc).__name__}: {str(exc)[:240]}"
+                    if attempt<2:
+                        time.sleep(1.0*(attempt+1))
+            if last_error:
+                errors.append({"symbol":item.get("symbol","unknown"),"token":str(item.get("token","")),
+                               "error":last_error})
             self.state.update(history_symbols=completed,history_candles=total,history_errors=errors)
             time.sleep(0.4)
-        self.state.update(history_state="ready" if not errors else ("partial" if completed else "error"),history_completed_at=datetime.now(ist).isoformat(),history_symbols=completed,history_candles=total,history_errors=errors)
-
+        self.state.update(history_state="ready" if not errors else ("partial" if completed else "error"),
+                          history_completed_at=datetime.now(ist).isoformat(),history_symbols=completed,
+                          history_candles=total,history_errors=errors)
+ 
     def _run(self):
         try:
             import pyotp
