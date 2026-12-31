@@ -1,7 +1,7 @@
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-import asyncio, os, time
+import asyncio, os, time, threading
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +20,7 @@ app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 clients, ticks, latest = set(), deque(maxlen=5000), {}
 candle_store = {}
 feed, event_loop = None, None
+candle_lock = threading.RLock()
 
 def _credential_cipher():
     from cryptography.fernet import Fernet
@@ -108,6 +109,25 @@ class AngelOneSettingsRequest(BaseModel):
     totp_secret: str = Field(min_length=1, max_length=256)
 
 
+
+def _upsert_candle(token: str, candle: dict):
+    """Merge historical and streaming bars by minute; retain chronological order."""
+    with candle_lock:
+        existing=list(candle_store.get(token,[]))
+        by_time={int(row["time"]):dict(row) for row in existing}
+        stamp=int(candle["time"])
+        old=by_time.get(stamp)
+        if old and candle.get("source")=="live":
+            candle={"time":stamp,"open":old["open"],"high":max(old["high"],candle["high"]),"low":min(old["low"],candle["low"]),"close":candle["close"]}
+        else:
+            candle={k:candle[k] for k in ("time","open","high","low","close")}
+        by_time[stamp]=candle
+        candle_store[token]=deque((by_time[k] for k in sorted(by_time))[-1500:],maxlen=1500)
+
+def ingest_historical_candle(token: str, candle: dict):
+    _upsert_candle(token,candle)
+
+
 def ingest_tick(message: dict):
     ticks.append(message)
     token = str(message.get("token") or message.get("symbolToken") or "UNKNOWN")
@@ -119,14 +139,13 @@ def ingest_tick(message: dict):
             raw_time = message.get("exchange_timestamp") or message.get("exchangeTimestamp")
             stamp = int(float(raw_time) / 1000) if raw_time else int(time.time())
             minute = stamp - stamp % 60
-            bucket = candle_store.setdefault(token, deque(maxlen=1500))
-            if not bucket or bucket[-1]["time"] != minute:
-                bucket.append({"time":minute,"open":price,"high":price,"low":price,"close":price})
+            bucket = candle_store.get(token,deque())
+            previous=next((bar for bar in reversed(bucket) if bar["time"]==minute),None)
+            if previous:
+                bar={"time":minute,"open":previous["open"],"high":max(previous["high"],price),"low":min(previous["low"],price),"close":price}
             else:
-                bar = bucket[-1]
-                bar["high"] = max(bar["high"],price)
-                bar["low"] = min(bar["low"],price)
-                bar["close"] = price
+                bar={"time":minute,"open":price,"high":price,"low":price,"close":price}
+            _upsert_candle(token,bar)
             quote = {"token":token,"last":price,"time":stamp,"received_at":datetime.now(timezone.utc).isoformat()}
             latest[token] = quote
             if event_loop and event_loop.is_running():
@@ -147,7 +166,7 @@ async def broadcast(payload):
 async def startup():
     global feed,event_loop
     event_loop = asyncio.get_running_loop()
-    feed = AngelOneFeed(ingest_tick)
+    feed = AngelOneFeed(ingest_tick,ingest_historical_candle)
     try:
         _init_credential_store()
         restored = _load_saved_credentials()
@@ -253,7 +272,14 @@ def market_latest():
 
 @app.get("/api/v1/market/candles")
 def market_candles(token: str):
-    return {"token":token,"candles":list(candle_store.get(token,[]))}
+    with candle_lock:
+        rows=list(candle_store.get(token,[]))
+    return {"token":token,"candles":rows,"count":len(rows),"source":"historical_plus_live" if rows else "no_data"}
+
+@app.get("/api/v1/market/history-status")
+def market_history_status():
+    state=dict(feed.state) if feed else {}
+    return {"state":state.get("history_state","not_started"),"symbols_completed":state.get("history_symbols",0),"candles_loaded":state.get("history_candles",0),"errors":state.get("history_errors",[]),"completed_at":state.get("history_completed_at")}
 
 @app.post("/api/v1/calculate/zone")
 def calculate_zone(request: ZoneRequest):
