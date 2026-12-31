@@ -6,7 +6,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from app.engines.strategy import Candle, build_zone, direction_state
+from app.engines.strategy import Candle, aggregate_candles, build_zone, direction_state
 from app.engines.breadth import breadth_snapshot
 from app.feed.angel_one import AngelOneFeed
 
@@ -27,6 +27,9 @@ class CandleInput(BaseModel):
 class ZoneRequest(BaseModel):
     candles: list[CandleInput]
     threshold: float = Field(default=51.0, gt=0)
+
+class TimeframeZoneRequest(ZoneRequest):
+    timeframe_minutes: int = Field(default=1, ge=1, le=60)
 
 class BreadthRequest(BaseModel):
     stocks: list[dict]
@@ -122,6 +125,26 @@ def calculate_zone(request: ZoneRequest):
         return zone.__dict__
     except ValueError as exc:
         raise HTTPException(status_code=422,detail=str(exc))
+
+
+@app.post("/api/v1/calculate/zone/timeframe")
+def calculate_timeframe_zone(request: TimeframeZoneRequest):
+    try:
+        raw = [Candle(**x.model_dump()) for x in request.candles]
+        derived = aggregate_candles(raw, request.timeframe_minutes)
+        zone = build_zone(derived, request.threshold)
+        result = zone.__dict__.copy()
+        result.update({
+            "timeframe_minutes": request.timeframe_minutes,
+            "raw_candles_received": len(raw),
+            "timeframe_candles_used": len(derived),
+            "source": "raw_1m_aggregated",
+            "execution_data": "raw_1m_preserved",
+            "session_timezone": "Asia/Kolkata"
+        })
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 @app.post("/api/v1/calculate/breadth")
 def calculate_breadth(request: BreadthRequest):
