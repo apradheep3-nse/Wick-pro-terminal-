@@ -29,13 +29,13 @@
 <section class="lower">
 <div class="panel box"><div class="panelhead">NIFTY 50 STOCK MONITOR <span class="tag">LIVE SUBSCRIPTIONS</span></div><div class="stocktools"><input id="stockSearch" type="search" placeholder="Search stocks"><select id="stockSort" aria-label="Sort stocks" style="background:#0b1320;color:var(--text);border:1px solid #31445d;border-radius:5px;padding:7px"><option value="symbol">A–Z</option><option value="price">Price high–low</option></select></div><div class="stockviewport"><div class="tablewrap"><table><thead><tr><th>SYMBOL / TOKEN</th><th>LAST PRICE</th><th>ZONE</th><th>STATUS</th></tr></thead><tbody id="stocks"><tr><td colspan="4" class="muted">Waiting for automatic stock-token mapping and live ticks.</td></tr></tbody></table></div></div></div>
 <div class="panel box"><div class="panelhead">ANGEL ONE · CONNECTION SETTINGS</div>
-<div class="sub" id="angelSettingsStatus">Checking secure settings status…</div>
+<div class="sub" id="angelSettingsStatus">Angel One is not connected</div>
 <div style="display:grid;gap:8px;margin-top:10px">
 <label class="muted">SmartAPI key<input id="angelApiKey" type="password" autocomplete="off" placeholder="Angel One API key" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <label class="muted">Client code<input id="angelClientCode" type="text" autocomplete="off" placeholder="Angel One client code" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <label class="muted">PIN<input id="angelPin" type="password" autocomplete="off" placeholder="Trading account PIN" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
 <label class="muted">TOTP secret<input id="angelTotpSecret" type="password" autocomplete="off" placeholder="Authenticator TOTP secret" style="display:block;width:100%;margin-top:5px;background:#0b1320;color:#e7edf5;border:1px solid #31445d;border-radius:5px;padding:9px"></label>
-<button id="saveAngelSettings" style="width:100%">Save credentials once & connect</button>
+<button id="saveAngelSettings" style="width:100%">Connect Angel One · Load 09:15 chart</button>
 <div class="sub" id="angelSettingsNote">Enter all four Angel One credentials and connect. Credentials stay only in running service memory; after a service restart, submit them again.</div>
 </div></div>
 <div class="panel box"><div class="panelhead">RESEARCH & CONTROL</div><div class="metric"><span class="muted">Historical replay</span><span class="tag">Not implemented</span></div><div class="metric"><span class="muted">Threshold experiment</span><span class="tag">Configurable API</span></div><div class="metric"><span class="muted">AI self-repair</span><span class="tag">Not enabled yet</span></div><div class="metric"><span class="muted">Deployment checks</span><span class="tag">GitHub CI</span></div></div>
