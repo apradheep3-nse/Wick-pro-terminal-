@@ -10,7 +10,7 @@ from app.engines.strategy import Candle, build_zone, direction_state
 from app.engines.breadth import breadth_snapshot
 from app.feed.angel_one import AngelOneFeed
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 app = FastAPI(title="Wick Desk Quant Terminal", version="1.0.0")
 app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
 clients, ticks, latest = set(), deque(maxlen=5000), {}
