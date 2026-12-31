@@ -91,6 +91,8 @@ def public_config():
         "futures_symbol":(resolved.get("futures") or {}).get("symbol"),
         "sensex_symbol":(resolved.get("sensex") or {}).get("symbol"),
         "stock_count":resolved.get("stock_count",0),
+        "stock_tokens":{symbol:item["token"] for symbol,item in (resolved.get("stocks") or {}).items()},
+        "universe_source":resolved.get("universe_source"),
         "timezone":"Asia/Kolkata"
     }
 
