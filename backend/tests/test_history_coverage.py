@@ -40,3 +40,22 @@ def test_minute_coverage_does_not_require_current_forming_minute():
     assert result["received"] == 5
     assert result["missing"] == 0
     assert result["complete"] is True
+
+
+def test_minute_coverage_stops_at_last_nse_minute_after_market_close():
+    start = datetime(2026, 12, 31, 9, 15, tzinfo=IST)
+    end = datetime(2026, 12, 31, 15, 30, tzinfo=IST)
+    now = datetime(2026, 12, 31, 16, 0, tzinfo=IST)
+    seen = {
+        int(datetime(2026, 12, 31, hour, minute, tzinfo=IST).timestamp())
+        for hour in range(9, 16)
+        for minute in range(60)
+        if (hour, minute) >= (9, 15) and (hour, minute) <= (15, 29)
+    }
+
+    result = _minute_coverage(start, end, seen, now=now)
+
+    assert result["expected"] == 375
+    assert result["received"] == 375
+    assert result["missing"] == 0
+    assert result["complete"] is True
