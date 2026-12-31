@@ -81,7 +81,18 @@ def health():
 
 @app.get("/api/v1/config")
 def public_config():
-    return {"nifty_token":os.getenv("ANGEL_NIFTY_TOKEN"),"futures_token":os.getenv("ANGEL_FUTURES_TOKEN"),"sensex_token":os.getenv("ANGEL_SENSEX_TOKEN"),"timezone":"Asia/Kolkata"}
+    instruments = feed.instruments if feed else None
+    resolved = instruments or {}
+    return {
+        "nifty_token":(resolved.get("nifty") or {}).get("token"),
+        "futures_token":(resolved.get("futures") or {}).get("token"),
+        "sensex_token":(resolved.get("sensex") or {}).get("token"),
+        "nifty_symbol":(resolved.get("nifty") or {}).get("symbol"),
+        "futures_symbol":(resolved.get("futures") or {}).get("symbol"),
+        "sensex_symbol":(resolved.get("sensex") or {}).get("symbol"),
+        "stock_count":resolved.get("stock_count",0),
+        "timezone":"Asia/Kolkata"
+    }
 
 @app.get("/api/v1/feed/status")
 def feed_status():
