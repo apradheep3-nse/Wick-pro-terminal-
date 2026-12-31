@@ -1,7 +1,7 @@
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-import asyncio, os
+import asyncio, os, time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 app = FastAPI(title="Wick Desk Quant Terminal", version="1.0.0")
 app.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
 clients, ticks, latest = set(), deque(maxlen=5000), {}
+candle_store = {}
 feed, event_loop = None, None
 
 class CandleInput(BaseModel):
@@ -33,14 +34,28 @@ class BreadthRequest(BaseModel):
 def ingest_tick(message: dict):
     ticks.append(message)
     token = str(message.get("token") or message.get("symbolToken") or "UNKNOWN")
-    price = message.get("last_traded_price", message.get("ltp"))
-    if price is not None:
+    raw_price = message.get("last_traded_price", message.get("ltp"))
+    if raw_price is not None:
         try:
-            latest[token] = {"token":token,"last":float(price),"raw":message,"received_at":datetime.now(timezone.utc).isoformat()}
-        except (TypeError,ValueError):
-            pass
-    if event_loop and event_loop.is_running():
-        asyncio.run_coroutine_threadsafe(broadcast({"type":"tick","data":message}),event_loop)
+            # SmartAPI V2 last_traded_price is expressed in paise.
+            price = float(raw_price) / 100.0 if "last_traded_price" in message else float(raw_price)
+            raw_time = message.get("exchange_timestamp") or message.get("exchangeTimestamp")
+            stamp = int(float(raw_time) / 1000) if raw_time else int(time.time())
+            minute = stamp - stamp % 60
+            bucket = candle_store.setdefault(token, deque(maxlen=1500))
+            if not bucket or bucket[-1]["time"] != minute:
+                bucket.append({"time":minute,"open":price,"high":price,"low":price,"close":price})
+            else:
+                bar = bucket[-1]
+                bar["high"] = max(bar["high"],price)
+                bar["low"] = min(bar["low"],price)
+                bar["close"] = price
+            quote = {"token":token,"last":price,"time":stamp,"received_at":datetime.now(timezone.utc).isoformat()}
+            latest[token] = quote
+            if event_loop and event_loop.is_running():
+                asyncio.run_coroutine_threadsafe(broadcast({"type":"tick","data":quote}),event_loop)
+        except (TypeError,ValueError,OverflowError):
+            return
 
 async def broadcast(payload):
     stale = []
@@ -64,6 +79,10 @@ def home():
 def health():
     return {"status":"healthy","service":"wickdesk","version":"1.0.0"}
 
+@app.get("/api/v1/config")
+def public_config():
+    return {"nifty_token":os.getenv("ANGEL_NIFTY_TOKEN"),"timezone":"Asia/Kolkata"}
+
 @app.get("/api/v1/feed/status")
 def feed_status():
     return {"provider":"angel_one","state":feed.state if feed else {"connected":False,"configured":False},"ticks_received":len(ticks),"symbols_with_latest_price":len(latest)}
@@ -71,6 +90,10 @@ def feed_status():
 @app.get("/api/v1/market/latest")
 def market_latest():
     return {"quotes":list(latest.values()),"as_of":datetime.now(timezone.utc).isoformat()}
+
+@app.get("/api/v1/market/candles")
+def market_candles(token: str):
+    return {"token":token,"candles":list(candle_store.get(token,[]))}
 
 @app.post("/api/v1/calculate/zone")
 def calculate_zone(request: ZoneRequest):
