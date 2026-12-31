@@ -42,7 +42,8 @@
 <div class="panel box"><div class="panelhead">RESEARCH & CONTROL</div><div class="metric"><span class="muted">Historical replay</span><span class="tag">Not implemented</span></div><div class="metric"><span class="muted">Threshold experiment</span><span class="tag">Configurable API</span></div><div class="metric"><span class="muted">AI self-repair</span><span class="tag">Not enabled yet</span></div><div class="metric"><span class="muted">Deployment checks</span><span class="tag">GitHub CI</span></div></div>
 </section></main>
 <script>
-const chart=LightweightCharts.createChart(document.getElementById('chart'),{layout:{background:{type:'solid',color:'#101925'},textColor:'#9fb0c4'},grid:{vertLines:{color:'#1d2a3a'},horzLines:{color:'#1d2a3a'}},rightPriceScale:{borderColor:'#304158'},timeScale:{borderColor:'#304158',timeVisible:true,secondsVisible:false},crosshair:{mode:0}});
+function istChartTime(time){const seconds=typeof time==='number'?time:Date.UTC(time.year,time.month-1,time.day)/1000;return new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(seconds*1000))}
+const chart=LightweightCharts.createChart(document.getElementById('chart'),{layout:{background:{type:'solid',color:'#101925'},textColor:'#9fb0c4'},grid:{vertLines:{color:'#1d2a3a'},horzLines:{color:'#1d2a3a'}},rightPriceScale:{borderColor:'#304158'},timeScale:{borderColor:'#304158',timeVisible:true,secondsVisible:false,tickMarkFormatter:istChartTime},localization:{locale:'en-IN',timeFormatter:istChartTime},crosshair:{mode:0}});
 const series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#27c58b',downColor:'#f16d73',borderUpColor:'#27c58b',borderDownColor:'#f16d73',wickUpColor:'#27c58b',wickDownColor:'#f16d73'});
 new ResizeObserver(()=>chart.applyOptions({width:document.getElementById('chart').clientWidth})).observe(document.getElementById('chart'));
 let socket;
