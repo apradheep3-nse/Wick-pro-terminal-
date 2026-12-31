@@ -148,6 +148,7 @@ class AngelOneFeed:
             from SmartApi.smartWebSocketV2 import SmartWebSocketV2
             # SmartAPI logs request headers on failed calls, including X-PrivateKey.
             # Suppress credential-bearing SDK logs; sanitized status remains available.
+            smartapi_logger.disabled = True
             smartapi_logger.setLevel(logging.CRITICAL)
             self.state["instrument_master"]="downloading"
             self.instruments=resolve_instruments()
